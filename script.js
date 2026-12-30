@@ -2,6 +2,8 @@ const $ = selector => document.querySelector(selector);
 // Zephyr / blue sky
 const ink = $('#ink');
 const photo = $('.sky img');
+const mist = new Image();
+mist.src = 'assets/overhead.jpg';
 const artwork = $('h1 img');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let paused = reduced.matches, frame, last, time = 0, paint;
@@ -142,6 +144,18 @@ function init(){
       float gray=dot(c,vec3(.2126,.7152,.0722));
       return mix(vec3(gray),c,1.18)+grain()*.066;
     }
+    // Isolate the pale wisps from the portrait photo. Blend the seam
+    // and advance this layer independently of the distant clouds.
+    uniform sampler2D foreground;
+    uniform float breeze;
+    float veil(vec2 p){
+      float x=fract(p.x/.76-breeze+.72)*.76;
+      float y=.34+p.y*.667+.034*sin(6.2831853*(x/.76+breeze*2.));
+      vec3 c=textureLod(foreground,vec2(x,y),1.).rgb;
+      if(x<.24)c=mix(textureLod(foreground,vec2(x+.76,y),1.).rgb,c,smoothstep(0.,.24,x));
+      float white=smoothstep(.57,.97,c.r)*smoothstep(.65,.94,c.b);
+      return white*(1.-smoothstep(.09,.38,abs(p.y)));
+    }
     uniform vec2 light;
     uniform vec2 markSize;
     void main(){
@@ -176,8 +190,14 @@ function init(){
       skyColor+=cold*(.45*contact+.28*aura)*(.03+1.2*wake);
       skyColor+=cold*(.85*flash+.34*wake)*pow(rim.b,2.5);
       vec3 color=mix(skyColor,silver,s.a);
-      float alpha=mix(clamp(.32*contact+max(skyColor.r,skyColor.b),0.,1.),1.,s.a);
-      result=vec4(min(color,vec3(alpha))+clouds(uv)*(1.-alpha),1.);
+      float alpha=mix(clamp(.115*contact+max(skyColor.r,skyColor.b),0.,1.),1.,s.a);
+      vec3 scene=min(color,vec3(alpha))+clouds(uv)*(1.-alpha);
+      vec2 p=vec2(q.x-.5,(q.y-.5)*.269);
+      if(abs(p.y)<.44){
+        float opacity=.31*veil(p*.88);
+        scene=mix(scene,vec3(.96,.985,1.),opacity);
+      }
+      result=vec4(scene,1.);
     }`);
   function texture(){
     const tx=gl.createTexture();
@@ -201,6 +221,11 @@ function init(){
   const {w,h,map}=traceChrome(artwork);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,map);
   gl.activeTexture(gl.TEXTURE0);
+  gl.activeTexture(gl.TEXTURE3);
+  texture();
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,mist);
+  gl.generateMipmap(gl.TEXTURE_2D);
+  gl.activeTexture(gl.TEXTURE0);
   const skyTexture=texture();
   let photoAspect;
   function uploadSky(){
@@ -218,13 +243,15 @@ function init(){
   gl.uniform1i(gl.getUniformLocation(finish,'rims'),2);
   function uniforms(p,names){return Object.fromEntries(names.split(' ').map(k=>[k,gl.getUniformLocation(p,k)]))}
   gl.uniform1i(gl.getUniformLocation(finish,'sky'),0);
-  const b=uniforms(finish,'markSize t light crop drift grainFrame');
+  gl.uniform1i(gl.getUniformLocation(finish,'foreground'),3);
+  const b=uniforms(finish,'breeze markSize t light crop drift grainFrame');
   paint=()=>{
     gl.useProgram(finish);
     gl.viewport(0,0,ink.width,ink.height);
     const aspect=ink.width/ink.height/photoAspect;
     gl.uniform2f(b.crop,Math.min(.69,.93*aspect),Math.min(.93,.69/aspect));
     const cycle=216;
+    gl.uniform1f(b.breeze,(time%128)/128);
     gl.uniform1f(b.grainFrame,Math.floor(time*14)%4096);
     gl.uniform1f(b.drift,(time%cycle)/cycle);
     gl.uniform2f(b.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
@@ -258,4 +285,4 @@ document.addEventListener('visibilitychange',playback);
 window.addEventListener('resize',resize);
 ink.onwebglcontextlost=e=>{photo.onload=null;e.preventDefault();cancelAnimationFrame(frame);paint=null;document.body.classList.remove('loaded')};
 ink.onwebglcontextrestored=init;
-Promise.all([artwork.decode(),photo.decode()]).then(init).catch(console.error);
+Promise.all([artwork.decode(),photo.decode(),mist.decode()]).then(init).catch(console.error);
