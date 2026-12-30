@@ -151,54 +151,113 @@ highlights.onwebglcontextlost = e => {
 highlights.onwebglcontextrestored = setupHighlights;
 artwork.decode().then(setupHighlights).catch(() => console.warn('Using original PNG'));
 
-// Original perspective, pale cyan squares and charcoal background.
-// The initial canvas was 300px wide when its focal length was calculated.
-const canvas = $('#stars');
-const ctx = canvas.getContext('2d');
+// The distant sky and cockpit are still plates. Between them the camera
+// crosses a repeating 3D noise volume, one full tile every 80 seconds.
 const motion = $('#motion');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-const focal = 600;
-let paused = reduced.matches, frame, previous, width, height, stars;
-
-function resize() {
-  sizeHighlights();
-  width = innerWidth;
-  height = innerHeight;
-  const ratio = Math.min(devicePixelRatio, 1.5);
-  canvas.width = Math.round(width * ratio);
-  canvas.height = Math.round(height * ratio);
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.fillStyle = '#d1ffff';
-  // On narrow screens a smaller fraction of projected stars land in view.
-  const count = Math.min(1900, Math.max(900, Math.round(height * 3)));
-  stars = Array.from({length:count}, () => ({
-    x: (Math.random() - .5) * width,
-    y: (Math.random() - .5) * height,
-    z: Math.random() * width,
-    opacity: .06 + Math.random() * .91
-  }));
-  draw(0);
-}
-
-function draw(distance) {
-  ctx.clearRect(0, 0, width, height);
-  for (const star of stars) {
-    star.z -= distance;
-    if (star.z <= 0) star.z += width;
-    const size = focal / star.z;
-    const x = width / 2 + star.x * size;
-    const y = height / 2 + star.y * size;
-    if (x >= width || y >= height || x + size <= 0 || y + size <= 0) continue;
-    ctx.globalAlpha = star.opacity;
-    ctx.fillRect(x, y, size, size);
+const air = $('#air');
+let paused = reduced.matches, frame, previous, flight = 0, cloudFrame = -1;
+let paintClouds;
+function setupClouds() {
+  const gl = air.getContext('webgl2',{antialias:false,depth:false});
+  if (!gl) return;
+  const program = gl.createProgram();
+  function attach(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader,gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program,shader);
+    gl.deleteShader(shader);
   }
+  attach(gl.VERTEX_SHADER,`#version 300 es
+    out vec2 uv;
+    void main() {
+      uv = vec2(gl_VertexID == 1 ? 2. : 0., gl_VertexID == 2 ? 2. : 0.);
+      gl_Position = vec4(uv * 2. - 1.,0.,1.);
+    }`);
+  attach(gl.FRAGMENT_SHADER,`#version 300 es
+    precision highp float;
+    uniform highp sampler3D field;
+    uniform float travel;
+    uniform float aspect;
+    in vec2 uv;
+    out vec4 color;
+    float noise3(vec3 p) { return texture(field,p/64.).r; }
+    float density(vec3 p) {
+      float height = p.y + .72 - .88*smoothstep(.65,3.7,abs(p.x));
+      p *= 2.;
+      float base = noise3(p)*.54 + noise3(p*2.)*.28 + noise3(p*4.)*.18;
+      return (base-.53)*2.35-height;
+    }
+    void main() {
+      vec3 ray = vec3((uv.x-.5)*aspect, uv.y-.38, 1.);
+      vec3 hash = fract(gl_FragCoord.xyx * .1031);
+      hash += dot(hash, hash.yzx + 33.33);
+      float jitter = fract((hash.x + hash.y) * hash.z);
+      vec4 fog = vec4(0.);
+      for(int i=0;i<36;i++) {
+        float t = (float(i)+jitter)/36.;
+        float z = .28+10.*t*t;
+        vec3 p = ray*z;
+        p.z += travel;
+        float d = density(p);
+        if (d < -.16) continue;
+        d += .22*(noise3(p*16.)-.5) + .13*(noise3(p*32.)-.5) + .07*(noise3(p*64.)-.5);
+        float opacity = smoothstep(-.06,.24,d)*(.15+.56*t);
+        opacity *= (1.-smoothstep(5.,10.,z))*smoothstep(.28,1.9,z);
+        float light = clamp(.27+(d-density(p+vec3(.1,.095,.06)))*1.4,0.,1.);
+        vec3 shade = mix(vec3(.115,.16,.31),vec3(.55,.51,.66),light);
+        shade += vec3(.38,.17,.075)*pow(light,4.)*(.36+uv.x);
+        shade = mix(shade,vec3(.72,.56,.68),.23*t);
+        fog += (1.-fog.a)*opacity*vec4(shade,1.);
+        if(fog.a>.985) break;
+      }
+      color = fog;
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  const noise = new Uint8Array(64**3);
+  let seed = 79;
+  for(let i=0;i<noise.length;i++) {
+    seed = seed*16807%2147483647;
+    noise[i] = seed & 255;
+  }
+  gl.bindTexture(gl.TEXTURE_3D,gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_3D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texImage3D(gl.TEXTURE_3D,0,gl.R8,64,64,64,0,gl.RED,gl.UNSIGNED_BYTE,noise);
+  const travel = gl.getUniformLocation(program,'travel');
+  const aspect = gl.getUniformLocation(program,'aspect');
+  paintClouds = () => {
+    gl.viewport(0,0,air.width,air.height);
+    gl.uniform1f(aspect, Math.min(2.2,Math.max(.9,air.width/air.height)));
+    gl.uniform1f(travel,flight*.0008);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+  };
 }
-
+function initFlight(){
+  try { setupClouds() } catch(error) { console.warn('Using still sky',error) }
+}
+air.onwebglcontextlost = e => { e.preventDefault(); paintClouds = null };
+air.onwebglcontextrestored = () => { initFlight(); resize() };
+function resize(){
+  sizeHighlights();
+  const scale = Math.min(1,Math.sqrt(360000/(innerWidth*innerHeight)));
+  air.width = Math.round(innerWidth*scale);
+  air.height = Math.round(innerHeight*scale);
+  paintClouds?.();
+}
+initFlight();
 function tick(now) {
   const elapsed = now - previous;
   if (elapsed >= 1000 / 60 - .5) {
     const dt = Math.min(elapsed, 50);
-    draw(dt * .06);
+    flight = (flight + dt) % 80000;
+    if (now-cloudFrame >= 32) {
+      paintClouds?.();
+      cloudFrame = now;
+    }
     // Complete one continuous circuit every seven seconds.
     cycle = (cycle + dt) % 7000;
     render?.();
@@ -209,7 +268,7 @@ function tick(now) {
 function playback() {
   cancelAnimationFrame(frame);
   const running = !paused && !document.hidden && !dialog.open;
-  mark.classList.toggle('running', running);
+  document.body.classList.toggle('running', running);
   motion.classList.toggle('paused', paused);
   motion.setAttribute('aria-label', paused ? 'Play animation' : 'Pause animation');
   if (running) {
