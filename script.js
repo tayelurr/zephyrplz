@@ -105,6 +105,21 @@ function init(){
     uniform sampler2D logo, rims, sky;
     uniform vec2 crop;
     uniform float drift;
+    // Keep the tiny dark fleck out of both sides of the moving landscape seam.
+    vec3 sampleSky(vec2 p){
+      vec2 size=vec2(textureSize(sky,0));
+      vec3 c=textureLod(sky,p,0.).rgb;
+      if(size.x>size.y){
+        vec2 delta=p*size-vec2(1806.,985.);
+        float radius=length(delta);
+        if(radius<10.){
+          vec2 dx=vec2(14./size.x,0.);
+          vec3 nearby=.5*(textureLod(sky,p-dx,0.).rgb+textureLod(sky,p+dx,0.).rgb);
+          c=mix(nearby,c,smoothstep(4.,10.,radius));
+        }
+      }
+      return c;
+    }
     // Overlap the outer fifths of the photo. At the wrap both sides
     // sample the same interior column, including its local slope.
     vec3 clouds(vec2 screen){
@@ -118,9 +133,9 @@ function init(){
       float wind=6.2831853*x/.78;
       y+=.012*sin(wind+phase*2.+3.*y)+.005*sin(2.*wind-phase+9.*y);
       x=fract(x/.78+.64)*.78;
-      vec3 c=textureLod(sky,vec2(x,y),0.).rgb;
+      vec3 c=sampleSky(vec2(x,y));
       if(x<.22){
-        vec3 other=textureLod(sky,vec2(x+.78,y),0.).rgb;
+        vec3 other=sampleSky(vec2(x+.78,y));
         float edge=smoothstep(.0,.22,x);
         float feather=edge*(1.-edge);
         float weight=edge+feather*(.27*sin(14.*y)+.68*(c.r-other.r));
@@ -211,7 +226,8 @@ function init(){
     gl.viewport(0,0,ink.width,ink.height);
     const aspect=ink.width/ink.height/photoAspect;
     gl.uniform2f(b.crop,Math.min(.69,.93*aspect),Math.min(.93,.69/aspect));
-    gl.uniform1f(b.drift,(time%192)/192);
+    const cycle=216;
+    gl.uniform1f(b.drift,(time%cycle)/cycle);
     gl.uniform2f(b.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
 
     const angle=time*2*Math.PI/8;
