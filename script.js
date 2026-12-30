@@ -9,6 +9,7 @@ dialog.onclick = e => {
 
 // Zephyr / blue sky
 const ink = $('#ink');
+const photo = $('.sky img');
 const artwork = $('h1 img');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let paused = reduced.matches, frame, last, time = 0, paint;
@@ -101,7 +102,33 @@ function init(){
     return p;
   }
   const finish=program(`
-    uniform sampler2D logo, rims;
+    uniform sampler2D logo, rims, sky;
+    uniform vec2 crop;
+    uniform float drift;
+    // Overlap the outer fifths of the photo. At the wrap both sides
+    // sample the same interior column, including its local slope.
+    vec3 clouds(vec2 screen){
+      vec2 p=(vec2(screen.x,1.-screen.y)-.5)*crop+.5;
+      float phase=6.2831853*drift;
+      float x=(p.x-.5)-.78*drift;
+      float y=p.y;
+      // A light shear and vertical currents let different heights move
+      // independently. Horizontal speed always remains positive.
+      x+=.023*sin(phase+4.*y)+.009*sin(2.*phase-6.*y);
+      float wind=6.2831853*x/.78;
+      y+=.012*sin(wind+phase*2.+3.*y)+.005*sin(2.*wind-phase+9.*y);
+      x=fract(x/.78+.64)*.78;
+      vec3 c=textureLod(sky,vec2(x,y),0.).rgb;
+      if(x<.22){
+        vec3 other=textureLod(sky,vec2(x+.78,y),0.).rgb;
+        float edge=smoothstep(.0,.22,x);
+        float feather=edge*(1.-edge);
+        float weight=edge+feather*(.27*sin(14.*y)+.68*(c.r-other.r));
+        c=mix(other,c,weight);
+      }
+      float gray=dot(c,vec3(.2126,.7152,.0722));
+      return mix(vec3(gray),c,1.18);
+    }
     uniform vec2 light;
     uniform vec2 markSize;
     void main(){
@@ -137,7 +164,7 @@ function init(){
       skyColor+=cold*(.85*flash+.34*wake)*pow(rim.b,2.5);
       vec3 color=mix(skyColor,silver,s.a);
       float alpha=mix(clamp(.32*contact+max(skyColor.r,skyColor.b),0.,1.),1.,s.a);
-      result=vec4(min(color,vec3(alpha)),alpha);
+      result=vec4(min(color,vec3(alpha))+clouds(uv)*(1.-alpha),1.);
     }`);
   function texture(){
     const tx=gl.createTexture();
@@ -161,14 +188,30 @@ function init(){
   const {w,h,map}=traceChrome(artwork);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,map);
   gl.activeTexture(gl.TEXTURE0);
+  const skyTexture=texture();
+  let photoAspect;
+  function uploadSky(){
+    if(!photo.naturalWidth) return;
+    photoAspect=photo.naturalWidth/photo.naturalHeight;
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D,skyTexture);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,photo);
+  }
+  uploadSky();
+  photo.onload=()=>{uploadSky();paint?.()};
+
   gl.useProgram(finish);
   gl.uniform1i(gl.getUniformLocation(finish,'logo'),1);
   gl.uniform1i(gl.getUniformLocation(finish,'rims'),2);
   function uniforms(p,names){return Object.fromEntries(names.split(' ').map(k=>[k,gl.getUniformLocation(p,k)]))}
-  const b=uniforms(finish,'markSize t light');
+  gl.uniform1i(gl.getUniformLocation(finish,'sky'),0);
+  const b=uniforms(finish,'markSize t light crop drift');
   paint=()=>{
     gl.useProgram(finish);
     gl.viewport(0,0,ink.width,ink.height);
+    const aspect=ink.width/ink.height/photoAspect;
+    gl.uniform2f(b.crop,Math.min(.69,.93*aspect),Math.min(.93,.69/aspect));
+    gl.uniform1f(b.drift,(time%192)/192);
     gl.uniform2f(b.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
 
     const angle=time*2*Math.PI/8;
@@ -199,6 +242,6 @@ reduced.onchange=()=>{paused=reduced.matches;playback()};
 document.addEventListener('visibilitychange',playback);
 dialog.addEventListener('close',playback);
 window.addEventListener('resize',resize);
-ink.onwebglcontextlost=e=>{e.preventDefault();cancelAnimationFrame(frame);paint=null;document.body.classList.remove('loaded')};
+ink.onwebglcontextlost=e=>{photo.onload=null;e.preventDefault();cancelAnimationFrame(frame);paint=null;document.body.classList.remove('loaded')};
 ink.onwebglcontextrestored=init;
-artwork.decode().then(init).catch(console.error);
+Promise.all([artwork.decode(),photo.decode()]).then(init).catch(console.error);
