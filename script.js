@@ -190,11 +190,11 @@ function init(){
       skyColor+=cold*(.45*contact+.28*aura)*(.03+1.2*wake);
       skyColor+=cold*(.85*flash+.34*wake)*pow(rim.b,2.5);
       vec3 color=mix(skyColor,silver,s.a);
-      float alpha=mix(clamp(.115*contact+max(skyColor.r,skyColor.b),0.,1.),1.,s.a);
+      float alpha=mix(clamp(.08*contact+max(skyColor.r,skyColor.b),0.,1.),1.,s.a);
       vec3 scene=min(color,vec3(alpha))+clouds(uv)*(1.-alpha);
       vec2 p=vec2(q.x-.5,(q.y-.5)*.269);
       if(abs(p.y)<.44){
-        float opacity=.31*veil(p*.88);
+        float opacity=.38*veil(p*.88);
         scene=mix(scene,vec3(.96,.985,1.),opacity);
       }
       result=vec4(scene,1.);
