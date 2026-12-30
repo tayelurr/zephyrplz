@@ -1,26 +1,20 @@
 * {box-sizing:border-box}
 body {margin:0; background:linear-gradient(#1468d8,#c2e8ff); color:#f5f8fa; font:14px Arial,sans-serif; min-height:100svh}
 #ink {pointer-events:none; position:fixed; inset:0; width:100%; height:100%}
-button,a {display:flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; color:inherit; background:none; border:0; font:inherit; cursor:pointer; text-decoration:none; padding:0; transition:color .25s,filter .25s}
-button:hover,a:hover {color:white; filter:drop-shadow(0 0 7px #b5d1eb)}
+button,a {display:flex; align-items:center; justify-content:center; min-width:44px; min-height:44px; color:inherit; background:none; border:0; font:inherit; cursor:pointer; text-decoration:none; padding:0; transition:color .25s,transform .25s}
 :focus-visible {outline:2px solid #0c2870; outline-offset:2px}
 svg {width:18px;height:18px; fill:currentColor}
 nav,footer {position:fixed; left:0; right:0; display:flex; align-items:center; justify-content:center; z-index:1}
 nav {top:clamp(14px,4vh,48px); gap:5px; font-size:13px; letter-spacing:.06em}
 nav button {letter-spacing:inherit}
 nav :is(a,button) {position:relative; padding:0 16px; border-radius:30px}
-nav :is(a,button)::after {content:"";position:absolute; inset:5px 0; border:1px solid #ffffff73; border-radius:30px; background:#013d922b; z-index:-1; transition:background .25s}
-nav :is(a,button):is(:hover,:focus-visible)::after {background:#003b8899}
-nav #motion {padding:0; min-width:36px}
-nav #motion::after {inset:5px 1px}
+nav :is(a,button)::after {content:"";position:absolute; inset:5px 0; border:1px solid #ffffff73; border-radius:30px; background:#003683a6; z-index:-1; transition:background .25s}
 main {position:fixed; inset:0; display:grid; place-items:center; pointer-events:none}
 h1 {width:min(84vw,1400px,210vh); margin:0; position:relative;}
 h1 img {display:block; position:relative; width:100%; height:auto; pointer-events:none}
-footer {bottom:4%;color:#083976}
+footer {bottom:4%;color:#052c67}
 .social {display:flex; gap:0}
 .social a:last-child svg {width:24px}
-#motion::before {content:""; width:5px;height:11px;border-inline:2px solid}
-#motion.paused::before {width:0;height:0;border:6px solid transparent;border-left:10px solid currentColor;transform:translateX(4px)}
 dialog {color:inherit;background:#072959ef;backdrop-filter:blur(19px);border:1px solid #ffffff36;border-radius:20px;width:min(90vw,360px);padding:24px;max-height:85dvh}
 dialog::backdrop {background:#03011299;backdrop-filter:blur(8px)}
 form {float:right;margin:-6px -10px;font-size:24px}
@@ -36,13 +30,28 @@ small {display:block;font-size:12px;color:#ded8ec;margin-top:5px}
  .social {gap:0}
 }
 @media(max-height:430px){nav {top:0} footer{bottom:0} h1{max-width:190vh}}
-@media(prefers-reduced-motion:reduce){button,a{transition:none}}
 @media(min-aspect-ratio: 17/10){h1{max-width:176vh}}
 h1 img {filter:grayscale(.8)}
 .loaded h1 {opacity:0}
-nav {filter:drop-shadow(0 1px 3px #144897)}
-footer a:hover,footer button:hover {color:#001c50}
-@media(prefers-reduced-motion:reduce){nav a::after,nav button::after{transition:none}}
 button[hidden] {display:none}
 
-#flight {position:fixed; top:0; left:0; width:clamp(218px,27vw,520px); height:auto; margin-left:clamp(-489px,-25.36vw,-205px); transform-origin:93.94% 50%; pointer-events:none; filter:blur(.45px); will-change:transform}
+.sky {position:fixed; inset:0; overflow:hidden; pointer-events:none}
+.sky img {position:absolute; left:-23%; top:-5%; width:146%; height:110%; object-fit:cover; animation:drift 98s ease-in-out -30s infinite alternate}
+@keyframes drift {from {transform:translate3d(-15%,2%,0)} to {transform:translate3d(15%,-2%,0)}}
+body:has(dialog[open]) .sky img {animation-play-state:paused}
+.roll {height:18px; line-height:18px; overflow:hidden}
+.roll span {display:block; transition:transform .42s cubic-bezier(.22,1,.36,1)}
+nav :is(a,button):is(:hover,:focus-visible) {color:#06397a}
+nav :is(a,button):is(:hover,:focus-visible)::after {background:white}
+nav :is(a,button):is(:hover,:focus-visible) .roll span {transform:translateY(-100%)}
+.social a {position:relative; border-radius:50%}
+.social a::before {content:"";position:absolute;width:34px;height:34px;background:#06397a;border-radius:50%;transform:scale(0);transition:transform .32s cubic-bezier(.22,1.5,.4,1)}
+.social svg {position:relative;transition:transform .32s cubic-bezier(.22,1.5,.4,1)}
+.social a:is(:hover,:focus-visible) {color:white}
+.social a:is(:hover,:focus-visible)::before {transform:translateY(-4px) scale(1)}
+.social a:is(:hover,:focus-visible) svg {transform:translateY(-4px) scale(1.05)}
+dialog a:is(:hover,:focus-visible) {transform:translateX(4px);color:white}
+nav :is(a,button):active,.social a:active {transform:scale(.93)}
+@media(prefers-reduced-motion:reduce){
+ *,*::before,*::after {animation:none!important; transition:none!important}
+}
