@@ -16,10 +16,39 @@ let paused = reduced.matches, time = 0, previous = 0, frame;
 let w, h, travel = 0, points, renderMetal;
 const pointer = {x:.5, y:.5, aimX:.5, aimY:.5, target:0, force:0};
 
+// Cache the tiny grains in two planes, then move the planes in depth.
+function dustPlane(layer){
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d');
+  const ratio=Math.min(1.5,devicePixelRatio);
+  canvas.width=w*ratio;canvas.height=h*ratio;
+  ctx.scale(ratio,ratio);
+  ctx.fillStyle='#dce8f2';
+  const count=Math.min(36000,Math.round(w*h/49));
+  for(let i=0;i<count;i++){
+    const x=Math.random(), y=Math.random();
+    const offset=y-.68+.39*x+.07*Math.sin(x*9+layer*.6);
+    const cloud=Math.exp(-offset*offset*42);
+    const size=.38+.83*Math.random()**3;
+    ctx.globalAlpha=(.09+.34*cloud)*Math.random();
+    ctx.fillRect(x*w,y*h,size,size);
+  }
+  return canvas;
+}
+let dust;
+function drawDust(){
+  for(let i=0;i<2;i++){
+    const depth=(travel*.32+i*.5)%1;
+    const zoom=1+depth*.65;
+    stars.globalAlpha=Math.sin(Math.PI*depth);
+    stars.drawImage(dust[i],w*(1-zoom)/2,h*(1-zoom)/2,w*zoom,h*zoom);
+  }
+}
+
 // Project stars out from a single vanishing point. Each ray recycles
 // beyond the frame and fades in at depth, without a visible spawn ring.
 function seedStars(){
-  const count = Math.min(2600, Math.max(480, Math.round(w*h/780)));
+  const count = Math.min(2600, Math.max(480, Math.round(w*h/1030)));
   points = Array.from({length:count},()=>{
     const angle = Math.random()*Math.PI*2;
     const x = Math.cos(angle), y = Math.sin(angle);
@@ -30,6 +59,7 @@ function seedStars(){
 }
 function drawStars(){
   stars.clearRect(0,0,w,h);
+  drawDust();
   stars.lineCap='round';
   const boost=pointer.force;
   for(const star of points){
@@ -37,10 +67,10 @@ function drawStars(){
     const radius=.12*z+.88*z**3;
     const dx=star.x*radius, dy=star.y*radius;
     const x=w/2+dx, y=h/2+dy;
-    const trail=(.003+.052*boost*boost)*z*z*star.speed;
+    const trail=(.002+.027*boost*boost)*z*z*star.speed;
     stars.globalAlpha=Math.min(1,z*5)*(.26+.67*star.size)*(.75+.25*z);
-    stars.strokeStyle=star.tint<.14?'#b2caff':star.tint>.94?'#e5ccff':'#effaff';
-    stars.lineWidth=.55+z*(.55+star.size*1.25);
+    stars.strokeStyle=star.tint<.14?'#c4d6eb':star.tint>.94?'#fff6e5':'#f1f6ff';
+    stars.lineWidth=.52+z*(.45+star.size*.99);
     stars.beginPath();
     stars.moveTo(x-dx*trail,y-dy*trail);
     stars.lineTo(x+.02,y);
@@ -92,21 +122,18 @@ function setupMetal(){
       float squeeze=1.-.82*min(f,1.)+.085*f*wave;
       vec2 q=lens.xy+(twist*d)*squeeze/aspect;
       vec4 s=texture2D(art,q);
-      // Separate the reflections at the edges of the moving glass.
-      if(f>.005){
-        vec2 split=f*vec2(.0035,.003)*sin(11.*r-t*3.);
-        vec4 a=texture2D(art,q+split), b=texture2D(art,q-split);
-        s.rgb=mix(s.rgb,vec3(a.r,s.g,b.b),.72);
-        s.a=max(s.a,.65*max(a.a,b.a));
-      }
-      float value=dot(s.rgb,vec3(.32,.43,.25));
-      float phase=q.x*8.+q.y*2.8+sin(q.y*15.+q.x*6.)*.65-t*.48;
-      vec3 pearl=.77+.27*cos(phase+vec3(0.,2.,4.3));
-      vec3 c=mix(vec3(.055,.026,.14),pearl,smoothstep(.05,.68,value));
-      c=mix(c,vec3(1.,.98,1.),smoothstep(.59,.94,value));
-      c=mix(c,s.rgb,.18);
-      float beam=pow(max(0.,cos(q.x*7.+q.y*.47-t*.58)),24.);
-      c+=(beam*.45+f*.22)*(.16+value)*vec3(.84,.9,1.);
+      // Use the original mark as a relief map. Its colors contribute
+      // only intensity, never hue, even when the lens is fully open.
+      float relief=dot(s.rgb,vec3(.30,.46,.24));
+      float curve=sin(q.y*19.+q.x*6.+relief*4.)*.52;
+      float phase=q.x*10.+curve+q.y*1.7-t*.43;
+      float bright=pow(max(0.,cos(phase)),14.);
+      float edge=pow(max(0.,cos(phase*2.3+relief*9.+t*.21)),28.);
+      float silver=smoothstep(.045,.76,relief);
+      float shade=.04+.88*silver+.09*sin(phase)*silver;
+      shade+=bright*(.10+.34*silver)+edge*.28*silver+f*.08;
+      shade+=.14*smoothstep(.70,.93,relief);
+      vec3 c=vec3(shade)+vec3(-.024,0.,.032)*sin(3.14159*clamp(shade,0.,1.));
       gl_FragColor=vec4(c,s.a);
     }
   `));
@@ -149,6 +176,7 @@ function resize(){
     ctx.scale(ratio,ratio);
   }
   logo.width=logo.clientWidth*ratio;logo.height=logo.clientHeight*ratio;
+  dust=[dustPlane(0),dustPlane(1)];
   seedStars();drawStars();renderMetal?.();
 }
 const hit=$('h1');
