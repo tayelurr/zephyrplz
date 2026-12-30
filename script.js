@@ -75,7 +75,7 @@ function traceChrome(image) {
 function init(){
   const gl=ink.getContext('webgl2',{alpha:false,antialias:false,depth:false});
   if(!gl) {motion.hidden=true;return}
-  function program(fragment){
+  function program(fragment,vertex){
     const p=gl.createProgram();
     function attach(type,code){
       const s=gl.createShader(type);
@@ -85,7 +85,7 @@ function init(){
       gl.attachShader(p,s);
       gl.deleteShader(s);
     }
-    attach(gl.VERTEX_SHADER,`#version 300 es
+    attach(gl.VERTEX_SHADER,vertex || `#version 300 es
       out vec2 uv;
       void main(){
         uv=vec2(gl_VertexID==1?2.:0.,gl_VertexID==2?2.:0.);
@@ -133,18 +133,6 @@ function init(){
       vec3 v=fract(p.xyx*vec3(.1031,.1030,.0973));
       v+=dot(v,v.yzx+33.33);
       return fract((v.x+v.y)*v.z);
-    }
-    // Isolated flecks drifting through two depths, with no frame-to-frame
-    // random repositioning. The noise grain is much finer than the dust.
-    float dust(vec2 p, float z){
-      p=p*(22.*z)+vec2(-.16,.27)*seconds*z;
-      vec2 id=floor(p);
-      vec2 center=.18+.64*vec2(hash(id+51.),hash(id+118.));
-      float seed=hash(id);
-      float r=length(fract(p)-center);
-      float size=.013+.022*seed;
-      float visibility=.62+.38*sin(seconds*.84+seed*157.);
-      return visibility*smoothstep(.58,1.,seed)*(exp(-r*r/(size*size))+.08*exp(-r*r*90.));
     }
     float relief(vec2 p){
       float h=film(p);
@@ -211,9 +199,42 @@ function init(){
       vec3 color=mix(oil,silver,s.a);
       vec2 grainUV=gl_FragCoord.xy;
       float grain=hash(grainUV+mod(floor(seconds*14.),4096.)*vec2(.35,.71))-.5;
-      float motes=dust(p,1.)*.38+dust(p+vec2(9.,6.),1.86)*.21;
-      color+=vec3(.84,.92,1.)*(motes*(1.-s.a)+grain*.033);
+      color+=vec3(.84,.92,1.)*grain*.033;
       result=vec4(color,1.);
+    }`);
+  // Project individual motes from the far plane. The nearest grains travel
+  // faster and catch more light before fading out and re-entering at depth.
+  const dust=program(`
+    uniform sampler2D logo;
+    uniform vec2 viewport,markSize;
+    void main(){
+      vec2 q=(gl_FragCoord.xy/viewport-.5)/markSize+.5;
+      float mask=texture(logo,vec2(q.x,1.-q.y)).a;
+      vec2 d=gl_PointCoord-.5;
+      float r2=dot(d,d);
+      float fleck=exp(-36.*r2)+.085*exp(-12.*r2);
+      result=vec4(vec3(.80,.90,1.)*fleck*uv.x*(1.-mask),0.);
+    }`,`#version 300 es
+    uniform float seconds,scale;
+    out vec2 uv;
+    float seed(float x){
+      vec3 v=fract(x*vec3(.1031,.1030,.0973));
+      v+=dot(v,v.yzx+33.33);
+      return fract((v.x+v.y)*v.z);
+    }
+    void main(){
+      float id=float(gl_VertexID)+1.;
+      float age=fract(seed(id)+seconds*(.035+.055*seed(id+8123.)));
+      float z=1.-.82*age;
+      vec2 origin=vec2(seed(id+1751.),seed(id+21737.))*2.-1.;
+      float phase=seed(id+34121.)*6.283;
+      origin+=.018*vec2(sin(seconds*.43+phase),cos(seconds*.32+phase));
+      gl_Position=vec4(origin/z,0.,1.);
+      float size=seed(id+5263.);
+      gl_PointSize=max(2.,scale*(1.75+1.7*size)/sqrt(z));
+      float fade=smoothstep(0.,.09,age)*(1.-smoothstep(.84,1.,age));
+      float glint=.8+.2*sin(seconds*(.75+size)+phase);
+      uv=vec2(fade*glint*(.19+.43*size+.26*age),0.);
     }`);
   function texture(){
     const tx=gl.createTexture();
@@ -242,7 +263,12 @@ function init(){
   gl.uniform1i(gl.getUniformLocation(finish,'rims'),2);
   function uniforms(p,names){return Object.fromEntries(names.split(' ').map(k=>[k,gl.getUniformLocation(p,k)]))}
   const b=uniforms(finish,'aspect markSize t light seconds');
+  const particles=uniforms(dust,'seconds scale viewport markSize logo');
+  gl.useProgram(dust);
+  gl.uniform1i(particles.logo,1);
+  gl.blendFunc(gl.ONE,gl.ONE);
   paint=()=>{
+    gl.useProgram(finish);
     const aspect=ink.width/ink.height;
     gl.viewport(0,0,ink.width,ink.height);
     gl.uniform1f(b.seconds,time);
@@ -253,6 +279,16 @@ function init(){
     gl.uniform2f(b.light,Math.cos(angle),Math.sin(angle));
     gl.uniform1f(b.t,time*.155);
     gl.drawArrays(gl.TRIANGLES,0,3);
+
+    gl.useProgram(dust);
+    gl.uniform1f(particles.seconds,time);
+    gl.uniform1f(particles.scale,ink.width/innerWidth);
+    gl.uniform2f(particles.viewport,ink.width,ink.height);
+    gl.uniform2f(particles.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
+    const count=Math.min(6500,Math.max(980,Math.round(innerWidth*innerHeight/365)));
+    gl.enable(gl.BLEND);
+    gl.drawArrays(gl.POINTS,0,count);
+    gl.disable(gl.BLEND);
   };
   resize();
   document.body.classList.add('loaded');
