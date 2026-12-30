@@ -7,7 +7,7 @@ dialog.onclick = e => {
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
 };
 
-// Zephyr / black liquid
+// Zephyr / blue sky
 const ink = $('#ink');
 const artwork = $('h1 img');
 const motion = $('#motion');
@@ -101,85 +101,87 @@ function init(){
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     return p;
   }
-  const finish=program(`
-    uniform sampler2D logo, rims;
-    uniform vec2 light;
-    uniform float seconds;
-    uniform vec2 markSize;
-
-    float bell(float x,float sharp){return exp(-x*x*sharp);}
-    // Reflected strip lights with antialiased, hard boundaries.
-    float strip(float d,float width){
-      float aa=clamp(fwidth(d)*.55,.0003,width*3.);
-      return 1.-smoothstep(width-aa,width+aa,abs(d));
-    }
-    // Moving folds in an unbroken reflective sheet.
-    float film(vec2 p){
-      vec2 q=p;
-      q.x+=.19*sin(3.8*p.y+.63*t)+.15*cos(3.*p.x-1.3*p.y-t);
-      q.y+=.155*cos(3.3*p.x+.6*t)+.16*sin(2.*p.y-1.1*t);
-      float h=sin(4.1*q.y-1.8*q.x+.68*t)+.72*cos(3.2*q.x+3.8*q.y-.5*t);
-      h+=.29*sin(8.*q.y+4.4*q.x+1.2*sin(4.*q.x+t)+t);
-      h+=.11*cos(11.*q.x-5.*q.y-.7*t);
-      return h;
-    }
-    vec3 chrome(float x){
-      float l=.015+.028*bell(x+.13,40.)+.17*smoothstep(.2,.45,x)*(1.-smoothstep(.45,.46,x));
-      l+=.57*strip(x-.48,.019)+.35*strip(x+.52,.013);
-      l+=.92*strip(x+.56,.005)+.57*strip(x-.57,.004);
-      return vec3(.85,.9,1.)*l;
-    }
+  // Bake two seamless banks of cumulus once, then drift them at different speeds.
+  const clouds=program(`
     float hash(vec2 p){
       vec3 v=fract(p.xyx*vec3(.1031,.1030,.0973));
       v+=dot(v,v.yzx+33.33);
       return fract((v.x+v.y)*v.z);
     }
-    float relief(vec2 p){
-      float h=film(p);
-      float pool=h+.1;
-      return h*.039+.09*sqrt(.5*(pool+sqrt(pool*pool+.003))+.0001);
+    float noise(vec2 p,float period){
+      vec2 i=floor(p), f=fract(p);
+      f=f*f*(3.-2.*f);
+      vec2 j=i+1.;
+      i=mod(i,period);j=mod(j,period);
+      return mix(mix(hash(i),hash(vec2(j.x,i.y)),f.x),
+                 mix(hash(vec2(i.x,j.y)),hash(j),f.x),f.y);
+    }
+    float mass(vec2 p,vec2 center,vec2 radius){
+      vec2 d=p-center;
+      d.x-=floor(d.x+.5);
+      return 1.-length(d/radius);
+    }
+    float density(vec2 p){
+      float shape=max(mass(p,vec2(.24,.09),vec2(.17,.23)),mass(p,vec2(.10,.18),vec2(.13,.26)));
+      shape=max(shape,mass(p,vec2(.71,.14),vec2(.13,.22)));
+      shape=max(shape,mass(p,vec2(.82,.24),vec2(.105,.26)));
+      shape=max(shape,mass(p,vec2(.97,.03),vec2(.28,.2)));
+      shape=max(shape,mass(p,vec2(.52,.015),vec2(.21,.15)));
+      shape=max(shape,mass(p,vec2(.19,.715),vec2(.1,.068)));
+      shape=max(shape,mass(p,vec2(.24,.745),vec2(.045,.083)));
+      shape=max(shape,mass(p,vec2(.84,.67),vec2(.093,.068)));
+      vec2 v=p*vec2(20.,8.);
+      v+=.66*vec2(noise(v+11.,20.),noise(v+24.,20.));
+      float amp=.83,period=20.,billow=0.;
+      for(int i=0;i<8;i++){
+        float n=noise(v,period);
+        billow+=amp*(n-.48);
+        v=vec2(-v.y,v.x)*2.+vec2(17.1,3.7)+vec2(n,-n)*.17;
+        period*=2.;amp*=.62;
+      }
+      return shape+billow;
     }
     void main(){
-      vec2 p=(uv-.5)*vec2(aspect,1.);
-      float pool=film(p)+.1;
-      vec2 ex=vec2(.003,0.),ey=ex.yx;
-      vec2 slope=vec2(relief(p+ex)-relief(p-ex),relief(p+ey)-relief(p-ey))/.006;
-      vec3 n=normalize(vec3(-slope,1.));
-      vec3 r=reflect(vec3(0.,0.,-1.),n);
-      float edge=1.-n.z;
-      float box=dot(r,normalize(vec3(.37,.9,.28)));
-      float key=dot(r,normalize(vec3(-.68,.57,.46)));
-      // Narrow platinum and smoked titanium reflections on the black sheet.
-      float facet=box-.72;
-      float keyline=strip(facet,.009)+.37*strip(facet+.046,.003);
-      float lightbox=smoothstep(-.15,.0,facet)*(1.-smoothstep(.0,.007,facet));
-      float metal=.009+.045*max(r.y,0.)+.21*edge+.095*lightbox;
-      vec3 oil=vec3(.88,.93,1.)*metal;
-      oil+=vec3(.91,.96,1.)*(keyline*(.20+.65*edge)+.76*pow(max(key,0.),150.));
-      oil+=vec3(.60,.76,.94)*(.41*strip(r.y+.59,.012)+.12*strip(r.y+.54,.004))*smoothstep(-.45,.7,r.x);
-      oil+=chrome(pool*.56)*(.26+.31*edge);
-      oil+=vec3(.77,.86,1.)*(.56*strip(pool,.009)+.16*strip(pool-.046,.005));
-      oil+=vec3(.58,.47,.78)*.21*strip(pool+.019,.006);
-      float quiet=smoothstep(.055,.36,abs(p.y)+.10*abs(p.x));
-      // Deep black troughs, brighter silver ridges and cool reflected light.
-      oil+=vec3(.44,.65,1.)*(.065*bell(pool+.075,38.)+.045*lightbox);
-      oil*=.39+1.26*quiet;
-      oil*=1.-.38*smoothstep(.31,.51,abs(p.y));
-      oil=oil/(1.+.36*oil);
-
-      // The wordmark stays fixed as light follows its contours.
+      float d=density(uv);
+      float light=d-density(uv+vec2(-.008,.032));
+      float a=smoothstep(-.14,.32,d);
+      float shade=clamp(.54+.66*light-.3*d,0.,1.);
+      result=vec4(a,shade,0.,1.);
+    }`);
+  const finish=program(`
+    uniform sampler2D logo, rims, sky;
+    uniform vec2 light;
+    uniform float seconds;
+    uniform vec2 markSize;
+    vec3 layer(vec3 base,vec2 p,float opacity){
+      vec2 cloud=texture(sky,p).rg;
+      vec3 white=mix(vec3(.69,.82,.975),vec3(1.04,1.035,1.03),smoothstep(.0,.72,cloud.y));
+      return mix(base,white,cloud.x*opacity);
+    }
+    void main(){
+      float y=uv.y;
+      vec3 skyColor=mix(vec3(.77,.91,1.),vec3(.065,.404,.872),pow(y,.79));
+      skyColor+=vec3(.07,.047,.008)*(.5-uv.x);
+      float x=(uv.x-.5)*clamp(aspect,1.4,2.4)/3.;
+      skyColor=layer(skyColor,vec2(.46+x*1.36-seconds*.0019,y*1.54+.045),.56*(1.-smoothstep(.23,.37,y)));
+      float altitude=y+(1.-smoothstep(.52,1.32,aspect))*.083*sin(y*6.283);
+      float opacity=(1.-.69*exp(-pow(abs(y-.52)*6.,2.)))*(1.-smoothstep(.78,.93,y));
+      skyColor=layer(skyColor,vec2(.49+x-seconds*.0028,altitude),opacity);
+      float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.005837))));
+      skyColor+=(grain-.5)*.013;
+      // A restrained blue shift runs through the original chrome relief.
       vec2 q=(uv-.5)/markSize+.5;
       q.y=1.-q.y;
       vec2 lookup=clamp(q,0.,1.);
       vec4 s=texture(logo,lookup);
       float contact=textureLod(logo,clamp(q-vec2(.0,.012),0.,1.),5.).a;
-      oil*=1.-.72*contact;
+      skyColor*=1.-.32*contact;
       float l=dot(s.rgb,vec3(.30,.46,.24));
-      float glint=sin(q.x*9.+q.y*2.+l*2.4+t*1.9);
-      vec3 silver=vec3(.94,.97,1.)*(.025+.96*smoothstep(.09,.81,l));
-      silver+=.5*pow(max(0.,glint),18.)*(.15+l);
-      silver+=vec3(.025,.05,.095)*sin(3.14159*l)*(.5+.5*glint);
-
+      float glint=.5+.5*sin(q.x*8.+q.y*2.+l*2.4+t*1.9);
+      vec3 silver=mix(vec3(.006,.048,.31),vec3(.015,.35,.97),smoothstep(.08,.54,l));
+      silver=mix(silver,vec3(.84,.97,1.),smoothstep(.5,.94,l));
+      silver+=vec3(.01,.13,.19)*glint*sin(3.14159*l);
+      silver+=vec3(.32,.41,.5)*pow(glint,16.)*l;
       // Use distance along each original PNG contour for a white-hot
       // leading edge and an elongated cool reflection behind it.
       vec4 rim=texture(rims,lookup);
@@ -194,47 +196,10 @@ function init(){
       float peak=(2.6*flash*exp(-inset*3.)+1.16*wake*exp(-inset*2.1))*rim.a;
       silver+=cold*(peak+.18*pow(rim.b,3.));
       float aura=textureLod(logo,lookup,6.).a;
-      oil+=cold*(.45*contact+.28*aura)*(.03+1.2*wake);
-      oil+=cold*(.85*flash+.34*wake)*pow(rim.b,2.5);
-      vec3 color=mix(oil,silver,s.a);
-      vec2 grainUV=gl_FragCoord.xy;
-      float grain=hash(grainUV+mod(floor(seconds*14.),4096.)*vec2(.35,.71))-.5;
-      color+=vec3(.84,.92,1.)*grain*.033;
+      skyColor+=cold*(.45*contact+.28*aura)*(.03+1.2*wake);
+      skyColor+=cold*(.85*flash+.34*wake)*pow(rim.b,2.5);
+      vec3 color=mix(skyColor,silver,s.a);
       result=vec4(color,1.);
-    }`);
-  // Project individual motes from the far plane. The nearest grains travel
-  // faster and catch more light before fading out and re-entering at depth.
-  const dust=program(`
-    uniform sampler2D logo;
-    uniform vec2 viewport,markSize;
-    void main(){
-      vec2 q=(gl_FragCoord.xy/viewport-.5)/markSize+.5;
-      float mask=texture(logo,vec2(q.x,1.-q.y)).a;
-      vec2 d=gl_PointCoord-.5;
-      float r2=dot(d,d);
-      float fleck=exp(-36.*r2)+.085*exp(-12.*r2);
-      result=vec4(vec3(.80,.90,1.)*fleck*uv.x*(1.-mask),0.);
-    }`,`#version 300 es
-    uniform float seconds,scale;
-    out vec2 uv;
-    float seed(float x){
-      vec3 v=fract(x*vec3(.1031,.1030,.0973));
-      v+=dot(v,v.yzx+33.33);
-      return fract((v.x+v.y)*v.z);
-    }
-    void main(){
-      float id=float(gl_VertexID)+1.;
-      float age=fract(seed(id)+seconds*(.035+.055*seed(id+8123.)));
-      float z=1.-.82*age;
-      vec2 origin=vec2(seed(id+1751.),seed(id+21737.))*2.-1.;
-      float phase=seed(id+34121.)*6.283;
-      origin+=.018*vec2(sin(seconds*.43+phase),cos(seconds*.32+phase));
-      gl_Position=vec4(origin/z,0.,1.);
-      float size=seed(id+5263.);
-      gl_PointSize=max(2.,scale*(1.75+1.7*size)/sqrt(z));
-      float fade=smoothstep(0.,.09,age)*(1.-smoothstep(.84,1.,age));
-      float glint=.8+.2*sin(seconds*(.75+size)+phase);
-      uv=vec2(fade*glint*(.19+.43*size+.26*age),0.);
     }`);
   function texture(){
     const tx=gl.createTexture();
@@ -244,6 +209,17 @@ function init(){
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     return tx;
   }
+  const atlas=texture(),fb=gl.createFramebuffer();
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,2048,1024,0,gl.RGBA,gl.UNSIGNED_BYTE,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.REPEAT);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,atlas,0);
+  gl.viewport(0,0,2048,1024);
+  gl.useProgram(clouds);
+  gl.drawArrays(gl.TRIANGLES,0,3);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.deleteFramebuffer(fb);
+  gl.deleteProgram(clouds);
   gl.activeTexture(gl.TEXTURE1);
   texture();
   const source=document.createElement('canvas');
@@ -263,10 +239,8 @@ function init(){
   gl.uniform1i(gl.getUniformLocation(finish,'rims'),2);
   function uniforms(p,names){return Object.fromEntries(names.split(' ').map(k=>[k,gl.getUniformLocation(p,k)]))}
   const b=uniforms(finish,'aspect markSize t light seconds');
-  const particles=uniforms(dust,'seconds scale viewport markSize logo');
-  gl.useProgram(dust);
-  gl.uniform1i(particles.logo,1);
-  gl.blendFunc(gl.ONE,gl.ONE);
+  gl.uniform1i(gl.getUniformLocation(finish,'sky'),0);
+  const plane=$('#flight');
   paint=()=>{
     gl.useProgram(finish);
     const aspect=ink.width/ink.height;
@@ -275,20 +249,14 @@ function init(){
     gl.uniform1f(b.aspect,aspect);
     gl.uniform2f(b.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
 
-    const angle=time*2*Math.PI/6;
+    const angle=time*2*Math.PI/8;
     gl.uniform2f(b.light,Math.cos(angle),Math.sin(angle));
     gl.uniform1f(b.t,time*.155);
     gl.drawArrays(gl.TRIANGLES,0,3);
 
-    gl.useProgram(dust);
-    gl.uniform1f(particles.seconds,time);
-    gl.uniform1f(particles.scale,ink.width/innerWidth);
-    gl.uniform2f(particles.viewport,ink.width,ink.height);
-    gl.uniform2f(particles.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
-    const count=Math.min(6500,Math.max(980,Math.round(innerWidth*innerHeight/365)));
-    gl.enable(gl.BLEND);
-    gl.drawArrays(gl.POINTS,0,count);
-    gl.disable(gl.BLEND);
+    const progress=(time/106+.33)%1;
+    plane.style.opacity=Math.min(1,(1-progress)*18);
+    plane.style.transform='translate('+(-12+progress*169)+'vw,'+(34-progress*28)+'vh) rotate('+Math.atan2(-28*innerHeight,169*innerWidth)+'rad)';
   };
   resize();
   document.body.classList.add('loaded');
@@ -301,7 +269,7 @@ function resize(){
 }
 function tick(now){
   const dt=Math.min((now-last)/1000,.05);
-  if(dt>.015){time+=dt;paint(dt);last=now}
+  if(dt>.03){time+=dt;paint(dt);last=now}
   frame=requestAnimationFrame(tick);
 }
 function playback(){
