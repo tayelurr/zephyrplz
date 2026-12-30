@@ -13,47 +13,6 @@ const artwork = $('h1 img');
 const motion = $('#motion');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let paused = reduced.matches, frame, last, time = 0, paint;
-// Each contact emits a smooth train of waves. Track in screen coordinates
-// so circular ripples stay round in both portrait and landscape.
-const pen={x:0,y:0,down:false,active:false};
-const capacity=40, drops=new Float32Array(capacity*4);
-let lastDrop=-Infinity;
-function drop(x,y,amplitude){
-  drops.copyWithin(4,0,-4);
-  drops.set([x,y,time,amplitude]);
-  lastDrop=time;
-}
-function track(e){
-  if(paused || !e.isPrimary) return;
-  const x=e.clientX/innerWidth, y=1-e.clientY/innerHeight;
-  if(pen.active){
-    const d=Math.hypot((x-pen.x)*innerWidth,(y-pen.y)*innerHeight)/Math.min(innerWidth,innerHeight);
-    if(d>.026 || (time-lastDrop>.08 && d>.006)){
-      const steps=Math.min(12,Math.ceil(d/.04));
-      for(let i=1;i<=steps;i++){
-        drop(pen.x+(x-pen.x)*i/steps,pen.y+(y-pen.y)*i/steps,
-          (pen.down?.69:.18)*Math.min(1,d/.024));
-      }
-    }else return;
-  }
-  pen.x=x; pen.y=y; pen.active=true;
-}
-ink.onpointermove=track;
-ink.onpointerdown=e=>{
-  if(paused || !e.isPrimary) return;
-  pen.active=false;track(e);pen.down=true;
-  ink.setPointerCapture(e.pointerId);
-  drop(pen.x,pen.y,1.45);
-};
-ink.onpointerup=e=>{
-  if(!pen.down || !e.isPrimary) return;
-  track(e);pen.down=false;
-  if(!paused) drop(pen.x,pen.y,1.1);
-};
-function release(){pen.down=pen.active=false}
-ink.onpointercancel=ink.onpointerleave=release;
-window.addEventListener('blur',release);
-
 // Walk the opaque outline with the metal always on the right. Each
 // disconnected stroke and each interior cutout gets its own closed path.
 function traceChrome(image) {
@@ -116,7 +75,6 @@ function traceChrome(image) {
 function init(){
   const gl=ink.getContext('webgl2',{alpha:false,antialias:false,depth:false});
   if(!gl) {motion.hidden=true;return}
-  const half = !!gl.getExtension('EXT_color_buffer_float');
   function program(fragment){
     const p=gl.createProgram();
     function attach(type,code){
@@ -136,7 +94,6 @@ function init(){
     attach(gl.FRAGMENT_SHADER,`#version 300 es
       precision highp float;
       in vec2 uv;
-      uniform sampler2D surface;
       uniform float t,aspect;
       out vec4 result;
       `+fragment);
@@ -144,35 +101,6 @@ function init(){
     if(!gl.getProgramParameter(p,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(p));
     return p;
   }
-  // Compute the height and analytic radial derivative together. Unlike
-  // differentiating a low-res displacement buffer this keeps crests smooth.
-  const water=program(`
-    uniform vec4 drops[${capacity}];
-    void main(){
-      vec2 metric=vec2(aspect,1.)/min(aspect,1.);
-      float h=0.;
-      vec2 slope=vec2(0.);
-      for(int i=0;i<${capacity};i++){
-        vec4 source=drops[i];
-        float age=t-source.z;
-        if(source.w<=0. || age>=2.6) break;
-        source.w*=1.-smoothstep(26.,39.,float(i));
-        vec2 delta=(uv-source.xy)*metric;
-        float radius=sqrt(dot(delta,delta)+.00045);
-        float x=radius-age*.31;
-        if(x>.17 || x<-.36) continue;
-        float width=.085+.038*age;
-        float v=(x+.044)/width;
-        float envelope=source.w*exp(-v*v-1.35*age)*(1.-smoothstep(1.8,2.6,age));
-        float phase=x*54.;
-        float crest=cos(phase);
-        h+=envelope*crest;
-        slope-=delta/radius*envelope*(sin(phase)+2.*v*crest/(54.*width));
-      }
-      vec3 wave=vec3(slope,h);
-      wave/=sqrt(1.+wave*wave);
-      result=vec4(wave*.48+128./255.,1.);
-    }`);
   const finish=program(`
     uniform sampler2D logo, rims;
     uniform vec2 light;
@@ -225,15 +153,9 @@ function init(){
     }
     void main(){
       vec2 p=(uv-.5)*vec2(aspect,1.);
-      vec3 wave=(texture(surface,uv).rgb-128./255.)/.48;
-      vec2 current=wave.xy;
-      float wet=wave.z;
-      float energy=smoothstep(.0,.85,length(wave));
-      vec2 pos=p+.034*min(aspect,1.)*current;
-      float pool=film(pos)+.1+.24*wet;
+      float pool=film(p)+.1;
       vec2 ex=vec2(.003,0.),ey=ex.yx;
-      vec2 slope=vec2(relief(pos+ex)-relief(pos-ex),relief(pos+ey)-relief(pos-ey))/.006;
-      slope+=.39*current;
+      vec2 slope=vec2(relief(p+ex)-relief(p-ex),relief(p+ey)-relief(p-ey))/.006;
       vec3 n=normalize(vec3(-slope,1.));
       vec3 r=reflect(vec3(0.,0.,-1.),n);
       float edge=1.-n.z;
@@ -243,21 +165,21 @@ function init(){
       float facet=box-.72;
       float keyline=strip(facet,.009)+.37*strip(facet+.046,.003);
       float lightbox=smoothstep(-.15,.0,facet)*(1.-smoothstep(.0,.007,facet));
-      float metal=.014+.028*max(r.y,0.)+.15*edge+.065*lightbox;
+      float metal=.009+.045*max(r.y,0.)+.21*edge+.095*lightbox;
       vec3 oil=vec3(.88,.93,1.)*metal;
       oil+=vec3(.91,.96,1.)*(keyline*(.20+.65*edge)+.76*pow(max(key,0.),150.));
       oil+=vec3(.60,.76,.94)*(.41*strip(r.y+.59,.012)+.12*strip(r.y+.54,.004))*smoothstep(-.45,.7,r.x);
-      oil+=chrome(pool*.56)*(.18+.23*edge);
+      oil+=chrome(pool*.56)*(.26+.31*edge);
       oil+=vec3(.77,.86,1.)*(.56*strip(pool,.009)+.16*strip(pool-.046,.005));
       oil+=vec3(.58,.47,.78)*.21*strip(pool+.019,.006);
       float quiet=smoothstep(.055,.36,abs(p.y)+.10*abs(p.x));
-      oil*=.22+.78*quiet+.68*energy;
-      // Moving silver caustics ride the wave fronts.
-      oil+=vec3(.63,.81,1.)*(.085*energy+.46*bell(wet-.32,180.)*energy);
-      oil+=vec3(.77,.87,1.)*.40*bell(dot(current,vec2(-.48,.88))-.31,240.)*energy;
-      oil*=1.-.54*smoothstep(.31,.51,abs(p.y));
+      // Deep black troughs, brighter silver ridges and cool reflected light.
+      oil+=vec3(.44,.65,1.)*(.065*bell(pool+.075,38.)+.045*lightbox);
+      oil*=.39+1.26*quiet;
+      oil*=1.-.38*smoothstep(.31,.51,abs(p.y));
+      oil=oil/(1.+.36*oil);
 
-      // The lettering is a rigid layer above the water.
+      // The wordmark stays fixed as light follows its contours.
       vec2 q=(uv-.5)/markSize+.5;
       q.y=1.-q.y;
       vec2 lookup=clamp(q,0.,1.);
@@ -282,7 +204,7 @@ function init(){
       float wake=exp(-along*mix(9.,2.8,tail));
       vec3 cold=vec3(.66,.86,1.);
       float peak=(2.6*flash*exp(-inset*3.)+1.16*wake*exp(-inset*2.1))*rim.a;
-      silver+=cold*(peak+.18*pow(rim.b,3.)+.14*energy);
+      silver+=cold*(peak+.18*pow(rim.b,3.));
       float aura=textureLod(logo,lookup,6.).a;
       oil+=cold*(.45*contact+.28*aura)*(.03+1.2*wake);
       oil+=cold*(.85*flash+.34*wake)*pow(rim.b,2.5);
@@ -301,15 +223,6 @@ function init(){
     gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
     return tx;
   }
-  function buffer(){
-    const tx=texture(),fb=gl.createFramebuffer();
-    gl.texImage2D(gl.TEXTURE_2D,0,half?gl.RGBA16F:gl.RGBA8,768,768,0,gl.RGBA,half?gl.HALF_FLOAT:gl.UNSIGNED_BYTE,null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,tx,0);
-
-    return {tx,fb};
-  }
-  const field=buffer();
   gl.activeTexture(gl.TEXTURE1);
   texture();
   const source=document.createElement('canvas');
@@ -328,25 +241,10 @@ function init(){
   gl.uniform1i(gl.getUniformLocation(finish,'logo'),1);
   gl.uniform1i(gl.getUniformLocation(finish,'rims'),2);
   function uniforms(p,names){return Object.fromEntries(names.split(' ').map(k=>[k,gl.getUniformLocation(p,k)]))}
-  const a=uniforms(water,'aspect drops t'),b=uniforms(finish,'aspect markSize t light seconds');
+  const b=uniforms(finish,'aspect markSize t light seconds');
   paint=()=>{
     const aspect=ink.width/ink.height;
-    if(pen.down && time-lastDrop>.38) drop(pen.x,pen.y,.95);
-    if(time-lastDrop<2.6 || field.dirty!==false){
-      field.dirty=time-lastDrop<2.6;
-      gl.useProgram(water);
-      gl.bindTexture(gl.TEXTURE_2D,null);
-      gl.bindFramebuffer(gl.FRAMEBUFFER,field.fb);
-      gl.viewport(0,0,768,768);
-      gl.uniform1f(a.aspect,aspect);
-      gl.uniform4fv(a.drops,drops);
-      gl.uniform1f(a.t,time);
-      gl.drawArrays(gl.TRIANGLES,0,3);
-    }
-    gl.useProgram(finish);
-    gl.bindFramebuffer(gl.FRAMEBUFFER,null);
     gl.viewport(0,0,ink.width,ink.height);
-    gl.bindTexture(gl.TEXTURE_2D,field.tx);
     gl.uniform1f(b.seconds,time);
     gl.uniform1f(b.aspect,aspect);
     gl.uniform2f(b.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
@@ -372,7 +270,6 @@ function tick(now){
 }
 function playback(){
   cancelAnimationFrame(frame);
-  release();
   motion.classList.toggle('paused',paused);
   motion.setAttribute('aria-label',paused?'Play animation':'Pause animation');
   if(paint&&!paused&&!document.hidden&&!dialog.open){last=performance.now();frame=requestAnimationFrame(tick)}
