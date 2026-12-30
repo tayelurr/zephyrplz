@@ -7,80 +7,52 @@ dialog.onclick = e => {
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
 };
 
-const sky = $('#sky').getContext('2d');
 const stars = $('#stars').getContext('2d');
 const logo = $('#metal');
 const image = $('img');
 const motion = $('#motion');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 let paused = reduced.matches, time = 0, previous = 0, frame;
-let w, h, horizon, points, renderMetal;
-const pointer = {x:.5, y:.5, target:0, force:0};
+let w, h, travel = 0, points, renderMetal;
+const pointer = {x:.5, y:.5, aimX:.5, aimY:.5, target:0, force:0};
 
-// Paint the distant light and water once per viewport change.
-function paintSky() {
-  const gradient = sky.createLinearGradient(0,0,0,h);
-  const colors = [[0,'#020208'],[.32,'#08071b'],[.54,'#121033'],[.64,'#302161'],
-    [.695,'#8154a4'],[.72,'#ef98ca'],[.724,'#4e3577'],[.76,'#1b153a'],[.86,'#080618'],[1,'#030309']];
-  for (const [stop,color] of colors) gradient.addColorStop(stop,color);
-  sky.fillStyle = gradient;
-  sky.fillRect(0,0,w,h);
-  function glow(x,y,rx,ry,color) {
-    sky.save();
-    sky.translate(x,y);
-    sky.scale(rx,ry);
-    const g = sky.createRadialGradient(0,0,0,0,0,1);
-    g.addColorStop(0,color); g.addColorStop(1,'transparent');
-    sky.fillStyle = g;
-    sky.fillRect(-1,-1,2,2);
-    sky.restore();
-  }
-  glow(.32*w,horizon,w*.49,h*.19,'#ff739dcc');
-  glow(.78*w,horizon,w*.41,h*.31,'#507bffcd');
-  glow(.47*w,horizon,w*.37,h*.048,'#ffe6da');
-  glow(.47*w,horizon,w*.55,h*.004,'#fff4e0');
-  let seed = 726;
-  function rand(){ seed = seed*16807%2147483647; return seed/2147483647 }
-  for(let i=0;i<w*17;i++){
-    const d = rand()**2;
-    const x = rand(), y = horizon+1+h*d*.2;
-    const width = (.001+rand()**3*.047)*(d+.25)*w;
-    const shine = Math.exp(-((x-.47)**2)*22);
-    sky.fillStyle = rand()<.36 ? '#ffc5ee' : '#050314';
-    sky.globalAlpha = rand()*(1-d)**3*(.09+shine*.52);
-    sky.fillRect(x*w,y,width,.35+d*1.9);
-  }
-  sky.globalAlpha=1;
-  const shade = sky.createLinearGradient(0,0,w,0);
-  for(const [at,a] of [[0,.81],[.25,.15],[.5,0],[.75,.15],[1,.81]]) shade.addColorStop(at,'rgba(1,1,10,'+a+')');
-  sky.fillStyle=shade;
-  sky.fillRect(0,0,w,h);
-  points = Array.from({length:Math.floor(w*h/880)},()=>[rand(),rand(),rand(),rand()]);
+// Project stars out from a single vanishing point. Each ray recycles
+// beyond the frame and fades in at depth, without a visible spawn ring.
+function seedStars(){
+  const count = Math.min(2600, Math.max(480, Math.round(w*h/780)));
+  points = Array.from({length:count},()=>{
+    const angle = Math.random()*Math.PI*2;
+    const x = Math.cos(angle), y = Math.sin(angle);
+    const edge = Math.min(w/Math.abs(x),h/Math.abs(y))*.54;
+    return {x:x*edge,y:y*edge,phase:Math.random(),speed:.65+Math.random()*.65,
+      size:Math.random()**3, tint:Math.random()};
+  });
 }
-
 function drawStars(){
   stars.clearRect(0,0,w,h);
-  for (const [u,v,z,p] of points){
-    const depth = (z + time*.012)%1;
-    const scale = .55+depth*.88;
-    const x = (u-.5)*scale*w+w*.5, y = (v-.5)*scale*h+h*.47;
-    if(y>horizon || y<0 || x<0 || x>w) continue;
-    const r = (.35+depth**3*1.2)*(.5+p);
-    stars.globalAlpha = Math.min(1,depth*6,(1-depth)*9,(horizon-y)/(.09*h))*(.62+.32*Math.sin(time*1.4+p*67));
-    stars.fillStyle = p<.3?'#b3caff':'#fff4ff';
-    stars.fillRect(x,y,r,r);
-    if(p>.98 && depth>.45){
-      stars.save();
-      stars.translate(x,y);
-      stars.shadowColor='#c3aeff';stars.shadowBlur=7;
+  stars.lineCap='round';
+  const boost=pointer.force;
+  for(const star of points){
+    const z=(star.phase+travel*star.speed)%1;
+    const radius=.12*z+.88*z**3;
+    const dx=star.x*radius, dy=star.y*radius;
+    const x=w/2+dx, y=h/2+dy;
+    const trail=(.003+.052*boost*boost)*z*z*star.speed;
+    stars.globalAlpha=Math.min(1,z*5)*(.26+.67*star.size)*(.75+.25*z);
+    stars.strokeStyle=star.tint<.14?'#b2caff':star.tint>.94?'#e5ccff':'#effaff';
+    stars.lineWidth=.55+z*(.55+star.size*1.25);
+    stars.beginPath();
+    stars.moveTo(x-dx*trail,y-dy*trail);
+    stars.lineTo(x+.02,y);
+    stars.stroke();
+    if(star.size>.94 && z>.55){
+      const r=stars.lineWidth*2;
+      stars.globalAlpha*=.44;
+      stars.lineWidth=.65;
       stars.beginPath();
-      stars.moveTo(0,-6*r);
-      for(let i=0;i<4;i++){
-        stars.quadraticCurveTo(0,0,6*r,0);
-        stars.rotate(Math.PI/2);
-      }
-      stars.fill();
-      stars.restore();
+      stars.moveTo(x-r,y);stars.lineTo(x+r,y);
+      stars.moveTo(x,y-r*1.5);stars.lineTo(x,y+r*1.5);
+      stars.stroke();
     }
   }
 }
@@ -100,7 +72,7 @@ function setupMetal(){
   gl.attachShader(program,shader(gl.VERTEX_SHADER,`
     attribute vec2 a;
     varying vec2 uv;
-    void main(){uv=vec2(a.x,-a.y)*.5+.5;gl_Position=vec4(a,0.,1.);}
+    void main(){uv=vec2(a.x,-a.y)*vec2(.56,.80)+.5;gl_Position=vec4(a,0.,1.);}
   `));
   gl.attachShader(program,shader(gl.FRAGMENT_SHADER,`
     precision highp float;
@@ -109,13 +81,24 @@ function setupMetal(){
     uniform vec3 lens;
     uniform float t;
     void main(){
-      vec2 d=(uv-lens.xy)*vec2(3.719,1.);
-      float f=exp(-dot(d,d)*9.)*lens.z;
-      // Keep the outer silhouette inside the canvas near each edge.
-      vec2 edge=min(uv,1.-uv);
-      f*=smoothstep(0.,.06,edge.x)*smoothstep(0.,.13,edge.y);
-      vec2 q=uv-(uv-lens.xy)*f*.43;
+      vec2 aspect=vec2(3.719,1.);
+      vec2 d=(uv-lens.xy)*aspect;
+      float r=length(d);
+      float f=exp(-r*r*5.5)*lens.z;
+      // A convex lens with a traveling twist along its rim.
+      float wave=sin(19.*r-4.2*t);
+      float angle=f*(.65+.34*wave);
+      mat2 twist=mat2(cos(angle),sin(angle),-sin(angle),cos(angle));
+      float squeeze=1.-.82*min(f,1.)+.085*f*wave;
+      vec2 q=lens.xy+(twist*d)*squeeze/aspect;
       vec4 s=texture2D(art,q);
+      // Separate the reflections at the edges of the moving glass.
+      if(f>.005){
+        vec2 split=f*vec2(.0035,.003)*sin(11.*r-t*3.);
+        vec4 a=texture2D(art,q+split), b=texture2D(art,q-split);
+        s.rgb=mix(s.rgb,vec3(a.r,s.g,b.b),.72);
+        s.a=max(s.a,.65*max(a.a,b.a));
+      }
       float value=dot(s.rgb,vec3(.32,.43,.25));
       float phase=q.x*8.+q.y*2.8+sin(q.y*15.+q.x*6.)*.65-t*.48;
       vec3 pearl=.77+.27*cos(phase+vec3(0.,2.,4.3));
@@ -123,7 +106,7 @@ function setupMetal(){
       c=mix(c,vec3(1.,.98,1.),smoothstep(.59,.94,value));
       c=mix(c,s.rgb,.18);
       float beam=pow(max(0.,cos(q.x*7.+q.y*.47-t*.58)),24.);
-      c+=(beam*.45+f*.52)*(.16+value)*vec3(.84,.9,1.);
+      c+=(beam*.45+f*.22)*(.16+value)*vec3(.84,.9,1.);
       gl_FragColor=vec4(c,s.a);
     }
   `));
@@ -140,6 +123,8 @@ function setupMetal(){
   source.width=2048;source.height=512;
   source.getContext('2d').drawImage(image,0,0,2048,512);
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,source);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
   gl.generateMipmap(gl.TEXTURE_2D);
   const t=gl.getUniformLocation(program,'t'), lens=gl.getUniformLocation(program,'lens');
   renderMetal=()=>{
@@ -156,29 +141,35 @@ logo.onwebglcontextrestored=setupMetal;
 image.decode().then(setupMetal).catch(error=>console.warn('Using static logo',error));
 
 function resize(){
-  w=innerWidth;h=innerHeight;horizon=h*.72;
+  w=innerWidth;h=innerHeight;
   const ratio=Math.min(devicePixelRatio,2);
-  for(const ctx of [sky,stars]){
+  {
+    const ctx=stars;
     ctx.canvas.width=w*ratio;ctx.canvas.height=h*ratio;
     ctx.scale(ratio,ratio);
   }
   logo.width=logo.clientWidth*ratio;logo.height=logo.clientHeight*ratio;
-  paintSky();drawStars();renderMetal?.();
+  seedStars();drawStars();renderMetal?.();
 }
-logo.onpointermove=logo.onpointerdown=e=>{
-  const b=logo.getBoundingClientRect();
-  pointer.x=(e.clientX-b.left)/b.width;
-  pointer.y=(e.clientY-b.top)/b.height;
-  pointer.target=e.buttons?1.4:1;
+const hit=$('h1');
+hit.onpointermove=hit.onpointerdown=e=>{
+  const b=hit.getBoundingClientRect();
+  pointer.aimX=(e.clientX-b.left)/b.width;
+  pointer.aimY=(e.clientY-b.top)/b.height;
+  if(pointer.force<.02){pointer.x=pointer.aimX;pointer.y=pointer.aimY}
+  pointer.target=e.buttons?1.22:1;
 };
-logo.onpointerleave=logo.onpointercancel=()=>pointer.target=0;
-logo.onpointerup=e=>pointer.target=e.pointerType==='mouse'?1:0;
+hit.onpointerleave=hit.onpointercancel=()=>pointer.target=0;
+hit.onpointerup=e=>pointer.target=e.pointerType==='mouse'?1:0;
 
 function tick(now){
   const dt=Math.min(.06,(now-previous)/1000);
   if(dt>=.016){
     previous=now;time+=dt;
+    pointer.x+=(pointer.aimX-pointer.x)*(1-Math.exp(-dt*22));
+    pointer.y+=(pointer.aimY-pointer.y)*(1-Math.exp(-dt*22));
     pointer.force+=(pointer.target-pointer.force)*(1-Math.exp(-dt*13));
+    travel+=dt*(.065+.135*pointer.force);
     drawStars();renderMetal?.();
   }
   frame=requestAnimationFrame(tick);
@@ -187,7 +178,7 @@ function playback(){
   cancelAnimationFrame(frame);
   motion.classList.toggle('paused',paused);
   motion.setAttribute('aria-label',paused?'Play animation':'Pause animation');
-  if (paused) {pointer.force=0;renderMetal?.()}
+  if (paused) {pointer.force=0;drawStars();renderMetal?.()}
   else if(!document.hidden) frame=requestAnimationFrame(tick);
 }
 motion.onclick=()=>{paused=!paused;playback()};
