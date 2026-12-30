@@ -15,8 +15,67 @@ const lens = document.createElement('canvas');
 lens.setAttribute('aria-hidden','true');
 lens.className = 'lens';
 mark.append(lens);
-let sweep = -1, cycle = 0;
+let angle = -1, cycle = 0;
 let render, focusX = .5, focusY = .5, aimX = .5, aimY = .5, strength = 0, target = 0, pending, last;
+
+// Walk the opaque outline with the metal always on the right. Each
+// disconnected stroke and each interior cutout gets its own closed path.
+function traceChrome(image) {
+  const w = 1600, h = Math.round(w * image.naturalHeight / image.naturalWidth);
+  const sample = document.createElement('canvas');
+  sample.width = w;
+  sample.height = h;
+  const ctx = sample.getContext('2d');
+  ctx.drawImage(image, 0, 0, w, h);
+  const pixels = ctx.getImageData(0, 0, w, h).data;
+  const solid = i => pixels[4*i+3] >= 128;
+  const edges = new Map();
+  // The PNG has transparent margins, so adjacent indexes are in bounds.
+  for (let i = 0; i < w*h; i++) {
+    if (!solid(i)) continue;
+    if (!solid(i-w)) edges.set(i, i+1);
+    if (!solid(i+1)) edges.set(i+1, i+1+w);
+    if (!solid(i+w)) edges.set(i+1+w, i+w);
+    if (!solid(i-1)) edges.set(i+w, i);
+  }
+
+  // Store distance to the closest edge and phase along it once. Encoding
+  // phase as a unit vector lets the shader interpolate across the seam.
+  const map = new Uint8Array(w*h*4);
+  const radius = 15;
+  const nearest = new Uint8Array(w*h).fill(255);
+  for (const start of edges.keys()) {
+    const path = [];
+    let index = start;
+    while (edges.has(index)) {
+      path.push(index);
+      index = edges.get(index);
+      edges.delete(path[path.length-1]);
+    }
+    if (path.length < 60) continue;
+    const turns = Math.max(1, Math.round(path.length/2150));
+    const offset = (start % w)/w + .37*Math.floor(start/w)/h;
+    for (let j = 0; j < path.length; j++) {
+      const point = path[j];
+      const phase = 2*Math.PI*(turns*j/path.length + offset);
+      const cos = Math.round(127.5 + 127.5*Math.cos(phase));
+      const sin = Math.round(127.5 + 127.5*Math.sin(phase));
+      for (let y = -radius; y <= radius; y++) {
+        for (let x = -radius; x <= radius; x++) {
+          const i = point + y*w + x;
+          const d = x*x+y*y;
+          if (d >= nearest[i] || d > radius*radius) continue;
+          nearest[i] = d;
+          map[4*i] = cos;
+          map[4*i+1] = sin;
+          map[4*i+2] = Math.round(255*(1-Math.sqrt(d)/radius));
+          map[4*i+3] = Math.round(255*Math.min(1,.32+path.length/1200));
+        }
+      }
+    }
+  }
+  return {w,h,map};
+}
 
 function setupLens() {
   const gl = lens.getContext('webgl', {antialias:false, depth:false});
@@ -42,23 +101,24 @@ function setupLens() {
     varying vec2 uv;
     uniform sampler2D logo;
     uniform vec3 focus;
-    uniform float sweep;
+    uniform sampler2D rims;
+    uniform vec2 light;
     void main(){
       vec2 offset = uv - focus.xy;
       vec2 d = offset * vec2(4500./1210., 1.);
       float bulge = focus.z * exp(-5.5 * dot(d,d));
       vec2 q = uv - offset * bulge;
       vec4 metal = texture2D(logo, q);
-      // A narrow light catches the chrome ridges. Keep the original
-      // alpha and premultiplied color so no light spills into space.
-      if (sweep >= 0. && metal.a > 0.) {
-        float luma = dot(metal.rgb, vec3(.30,.55,.15)) / metal.a;
-        float x = uv.x + .115*(uv.y-.5) + .017*(luma-.5);
-        float d = x - mix(-.13, 1.13, sweep);
-        float core = exp(-d*d*5500.);
-        float shoulder = exp(-d*d*330.);
-        float glint = (.81*core + .36*shoulder) * (.54+.46*smoothstep(.0,.48,luma));
-        metal.rgb = mix(metal.rgb, vec3(metal.a), min(glint,1.));
+      // Sample in the same coordinates as the logo, even under the lens.
+      vec4 rim = texture2D(rims, q);
+      if (rim.b > 0. && metal.a > 0.) {
+        vec2 delta = rim.rg*2.-1. - light;
+        float along = dot(delta,delta);
+        float inset = 1.-rim.b;
+        float pin = exp(-along*70. - inset*4.*inset);
+        float reflection = exp(-along*9. - inset*2.8*inset);
+        float glint = rim.a*(1.15*pin + .82*reflection)*smoothstep(0.,.28,rim.b);
+        metal.rgb = mix(metal.rgb,vec3(metal.a),min(glint,1.));
       }
       gl_FragColor = metal;
     }`);
@@ -78,7 +138,16 @@ function setupLens() {
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,artwork);
   if (gl.getError() !== gl.NO_ERROR) return;
   const focus = gl.getUniformLocation(program,'focus');
-  const glare = gl.getUniformLocation(program,'sweep');
+  const glare = gl.getUniformLocation(program,'light');
+  const {w,h,map} = traceChrome(artwork);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,false);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,w,h,0,gl.RGBA,gl.UNSIGNED_BYTE,map);
+  gl.uniform1i(gl.getUniformLocation(program,'rims'),1);
   render = () => {
     const scale = Math.min(devicePixelRatio,2);
     const width = Math.round(lens.clientWidth*scale), height = Math.round(lens.clientHeight*scale);
@@ -87,7 +156,8 @@ function setupLens() {
       gl.viewport(0,0,width,height);
     }
     gl.uniform3f(focus,focusX,focusY,strength);
-    gl.uniform1f(glare,sweep);
+    if (angle < 0) gl.uniform2f(glare, 4, 4);
+    else gl.uniform2f(glare, Math.cos(angle), Math.sin(angle));
     gl.drawArrays(gl.TRIANGLES,0,3);
   };
   if (target) scheduleLens();
@@ -103,7 +173,7 @@ function drawLens(now) {
   focusX += (aimX - focusX) * step;
   focusY += (aimY - focusY) * step;
   if (!target && strength < .002) strength = 0;
-  if (!render || (!strength && !target && sweep < 0)) {
+  if (!render || (!strength && !target && angle < 0)) {
     strength = 0;
     mark.classList.remove('magnified');
     return;
@@ -185,20 +255,17 @@ function tick(now) {
   if (elapsed >= 1000 / 60 - .5) {
     const dt = Math.min(elapsed, 50);
     draw(dt * .06);
-    // Sweep once every seven seconds, resting on the PNG between passes.
+    // Complete one continuous circuit every seven seconds.
     cycle = (cycle + dt) % 7000;
-    const next = cycle < 2600 ? cycle / 2600 : -1;
-    if (next !== sweep) {
-      sweep = next;
-      scheduleLens();
-    }
+    angle = 2*Math.PI*cycle/7000;
+    scheduleLens();
     previous = now;
   }
   frame = requestAnimationFrame(tick);
 }
 function playback() {
   cancelAnimationFrame(frame);
-  if (sweep >= 0) { sweep = -1; scheduleLens() }
+  if (angle >= 0) { angle = -1; scheduleLens() }
   motion.classList.toggle('paused', paused);
   motion.setAttribute('aria-label', paused ? 'Play animation' : 'Pause animation');
   if (!paused && !document.hidden && !dialog.open) {
