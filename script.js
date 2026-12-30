@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
 const dialog = $('dialog');
-$('#listen').onclick = () => { dialog.showModal(); dim(); playback() };
+$('#listen').onclick = () => { dialog.showModal(); releaseLens(); playback() };
 dialog.onclick = e => {
   if (e.target !== dialog) return;
   const r = dialog.getBoundingClientRect();
@@ -11,22 +11,12 @@ dialog.onclick = e => {
 // original pixels directly, with one radial falloff and no time or rotation.
 const mark = $('h1');
 const artwork = mark.querySelector('img');
-const halo = document.createElement('canvas');
-halo.setAttribute('aria-hidden','true');
-halo.width = 800;
-halo.height = 307;
-const glow = halo.getContext('2d');
-function restGlow() {
-  glow.clearRect(0,0,800,307);
-  glow.drawImage(artwork,800*.06/1.12,307*.30/1.60,800/1.12,307/1.60);
-}
-halo.className = 'halo';
-mark.prepend(halo);
 const lens = document.createElement('canvas');
 lens.setAttribute('aria-hidden','true');
 lens.className = 'lens';
 mark.append(lens);
-let render, focusX, focusY, aimX, aimY, strength = 0, target = 0, pending, last;
+let sweep = -1, cycle = 0;
+let render, focusX = .5, focusY = .5, aimX = .5, aimY = .5, strength = 0, target = 0, pending, last;
 
 function setupLens() {
   const gl = lens.getContext('webgl', {antialias:false, depth:false});
@@ -52,11 +42,25 @@ function setupLens() {
     varying vec2 uv;
     uniform sampler2D logo;
     uniform vec3 focus;
+    uniform float sweep;
     void main(){
       vec2 offset = uv - focus.xy;
       vec2 d = offset * vec2(4500./1210., 1.);
       float bulge = focus.z * exp(-5.5 * dot(d,d));
-      gl_FragColor = texture2D(logo, uv - offset * bulge);
+      vec2 q = uv - offset * bulge;
+      vec4 metal = texture2D(logo, q);
+      // A narrow light catches the chrome ridges. Keep the original
+      // alpha and premultiplied color so no light spills into space.
+      if (sweep >= 0. && metal.a > 0.) {
+        float luma = dot(metal.rgb, vec3(.30,.55,.15)) / metal.a;
+        float x = uv.x + .115*(uv.y-.5) + .017*(luma-.5);
+        float d = x - mix(-.13, 1.13, sweep);
+        float core = exp(-d*d*5500.);
+        float shoulder = exp(-d*d*330.);
+        float glint = (.81*core + .36*shoulder) * (.54+.46*smoothstep(.0,.48,luma));
+        metal.rgb = mix(metal.rgb, vec3(metal.a), min(glint,1.));
+      }
+      gl_FragColor = metal;
     }`);
   gl.linkProgram(program);
   if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
@@ -74,6 +78,7 @@ function setupLens() {
   gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,artwork);
   if (gl.getError() !== gl.NO_ERROR) return;
   const focus = gl.getUniformLocation(program,'focus');
+  const glare = gl.getUniformLocation(program,'sweep');
   render = () => {
     const scale = Math.min(devicePixelRatio,2);
     const width = Math.round(lens.clientWidth*scale), height = Math.round(lens.clientHeight*scale);
@@ -82,10 +87,8 @@ function setupLens() {
       gl.viewport(0,0,width,height);
     }
     gl.uniform3f(focus,focusX,focusY,strength);
+    gl.uniform1f(glare,sweep);
     gl.drawArrays(gl.TRIANGLES,0,3);
-    // The halo uses the same curved silhouette, at lower resolution.
-    glow.clearRect(0,0,800,307);
-    glow.drawImage(lens,0,0,800,307);
   };
   if (target) scheduleLens();
 }
@@ -99,9 +102,9 @@ function drawLens(now) {
   strength += (target - strength) * step;
   focusX += (aimX - focusX) * step;
   focusY += (aimY - focusY) * step;
-  if (!render || strength < .002 && !target) {
+  if (!target && strength < .002) strength = 0;
+  if (!render || (!strength && !target && sweep < 0)) {
     strength = 0;
-    restGlow();
     mark.classList.remove('magnified');
     return;
   }
@@ -112,33 +115,28 @@ function drawLens(now) {
 lens.onwebglcontextlost = e => {
   e.preventDefault();
   render = null;
-  restGlow();
   mark.classList.remove('magnified');
 };
 lens.onwebglcontextrestored = setupLens;
-function light(e) {
+function moveLens(e) {
   const bounds = mark.getBoundingClientRect();
   aimX = (e.clientX - bounds.left) / bounds.width;
   aimY = (e.clientY - bounds.top) / bounds.height;
   if (!strength) { focusX = aimX; focusY = aimY }
-  halo.style.setProperty('--x', (aimX + .06) / 1.12 * 100 + '%');
-  halo.style.setProperty('--y', (aimY + .30) / 1.60 * 100 + '%');
-  mark.classList.add('lit');
   if (reduced.matches) return;
   target = e.buttons ? .88 : .78;
   scheduleLens();
 }
-function dim() {
-  mark.classList.remove('lit');
+function releaseLens() {
   target = 0;
   if (strength) scheduleLens();
 }
-mark.onpointerenter = mark.onpointermove = mark.onpointerdown = light;
-mark.onpointerleave = mark.onpointercancel = dim;
-mark.onpointerup = e => e.pointerType === 'mouse' ? light(e) : dim();
-window.addEventListener('blur', dim);
-window.addEventListener('resize', dim);
-artwork.decode().then(() => { restGlow(); if (!reduced.matches) setupLens() }).catch(() => console.warn('Using glow only'));
+mark.onpointerenter = mark.onpointermove = mark.onpointerdown = moveLens;
+mark.onpointerleave = mark.onpointercancel = releaseLens;
+mark.onpointerup = e => e.pointerType === 'mouse' ? moveLens(e) : releaseLens();
+window.addEventListener('blur', releaseLens);
+window.addEventListener('resize', releaseLens);
+artwork.decode().then(() => { setupLens() }).catch(() => console.warn('Using original PNG'));
 
 // Original perspective, pale cyan squares and charcoal background.
 // The initial canvas was 300px wide when its focal length was calculated.
@@ -185,13 +183,22 @@ function draw(distance) {
 function tick(now) {
   const elapsed = now - previous;
   if (elapsed >= 1000 / 60 - .5) {
-    draw(Math.min(elapsed, 50) * .06);
+    const dt = Math.min(elapsed, 50);
+    draw(dt * .06);
+    // Sweep once every seven seconds, resting on the PNG between passes.
+    cycle = (cycle + dt) % 7000;
+    const next = cycle < 2600 ? cycle / 2600 : -1;
+    if (next !== sweep) {
+      sweep = next;
+      scheduleLens();
+    }
     previous = now;
   }
   frame = requestAnimationFrame(tick);
 }
 function playback() {
   cancelAnimationFrame(frame);
+  if (sweep >= 0) { sweep = -1; scheduleLens() }
   motion.classList.toggle('paused', paused);
   motion.setAttribute('aria-label', paused ? 'Play animation' : 'Pause animation');
   if (!paused && !document.hidden && !dialog.open) {
@@ -200,7 +207,7 @@ function playback() {
   }
 }
 motion.onclick = () => { paused = !paused; playback() };
-reduced.onchange = () => { paused = reduced.matches; dim(); playback(); if (!paused && !render && artwork.naturalWidth) setupLens() };
+reduced.onchange = () => { paused = reduced.matches; releaseLens(); playback(); };
 dialog.addEventListener('close', playback);
 document.addEventListener('visibilitychange', playback);
 window.addEventListener('resize', resize);

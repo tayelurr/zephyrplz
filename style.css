@@ -13,14 +13,6 @@ nav svg {height:24px; color:#fff; filter:drop-shadow(0 0 6px #b3d3f4)}
 main {position:fixed; inset:0; display:grid; place-items:center; pointer-events:none}
 h1 {width:min(84vw,1400px,210vh); margin:0; position:relative; pointer-events:auto; touch-action:pinch-zoom}
 h1 img {display:block; position:relative; width:100%; height:auto; pointer-events:none}
-h1 .halo {
-  opacity:0;
-  filter:brightness(1.55) blur(5px) drop-shadow(0 0 13px #e7f5ff) drop-shadow(0 0 30px #accfff99);
-  mask-image:radial-gradient(ellipse 28% 69% at var(--x,50%) var(--y,50%), black 8%, #0009 48%, #0003 100%);
-  transition:opacity .4s ease-out;
-}
-h1.lit .halo {opacity:.94; transition-duration:.16s}
-@media(prefers-reduced-motion:reduce){h1 .halo,h1.lit .halo{transition:none; mask-image:none}}
 footer {bottom:4%;color:#d6dce3}
 .social {display:flex; gap:clamp(0px,1vw,18px)}
 .social a:nth-child(5) {margin-left:2vw}
