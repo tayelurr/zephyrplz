@@ -1,12 +1,4 @@
 const $ = selector => document.querySelector(selector);
-const dialog = $('dialog');
-$('#listen').onclick = () => { dialog.showModal(); playback() };
-dialog.onclick = e => {
-  if (e.target !== dialog) return;
-  const r = dialog.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
-};
-
 // Zephyr / blue sky
 const ink = $('#ink');
 const photo = $('.sky img');
@@ -104,7 +96,13 @@ function init(){
   const finish=program(`
     uniform sampler2D logo, rims, sky;
     uniform vec2 crop;
-    uniform float drift;
+    uniform float drift, grainFrame;
+    // Monochrome static on the sky only, before the logo is composited.
+    float grain(){
+      vec3 v=fract(vec3(gl_FragCoord.xy,grainFrame)*vec3(.1031,.1030,.0973));
+      v+=dot(v,v.yzx+33.33);
+      return fract((v.x+v.y)*v.z)-.5;
+    }
     // Keep the tiny dark fleck out of both sides of the moving landscape seam.
     vec3 sampleSky(vec2 p){
       vec2 size=vec2(textureSize(sky,0));
@@ -142,7 +140,7 @@ function init(){
         c=mix(other,c,weight);
       }
       float gray=dot(c,vec3(.2126,.7152,.0722));
-      return mix(vec3(gray),c,1.18);
+      return mix(vec3(gray),c,1.18)+grain()*.066;
     }
     uniform vec2 light;
     uniform vec2 markSize;
@@ -220,13 +218,14 @@ function init(){
   gl.uniform1i(gl.getUniformLocation(finish,'rims'),2);
   function uniforms(p,names){return Object.fromEntries(names.split(' ').map(k=>[k,gl.getUniformLocation(p,k)]))}
   gl.uniform1i(gl.getUniformLocation(finish,'sky'),0);
-  const b=uniforms(finish,'markSize t light crop drift');
+  const b=uniforms(finish,'markSize t light crop drift grainFrame');
   paint=()=>{
     gl.useProgram(finish);
     gl.viewport(0,0,ink.width,ink.height);
     const aspect=ink.width/ink.height/photoAspect;
     gl.uniform2f(b.crop,Math.min(.69,.93*aspect),Math.min(.93,.69/aspect));
     const cycle=216;
+    gl.uniform1f(b.grainFrame,Math.floor(time*14)%4096);
     gl.uniform1f(b.drift,(time%cycle)/cycle);
     gl.uniform2f(b.markSize,artwork.clientWidth/innerWidth,artwork.clientHeight/innerHeight);
 
@@ -252,11 +251,10 @@ function tick(now){
 }
 function playback(){
   cancelAnimationFrame(frame);
-  if(paint&&!paused&&!document.hidden&&!dialog.open){last=performance.now();frame=requestAnimationFrame(tick)}
+  if(paint&&!paused&&!document.hidden){last=performance.now();frame=requestAnimationFrame(tick)}
 }
 reduced.onchange=()=>{paused=reduced.matches;playback()};
 document.addEventListener('visibilitychange',playback);
-dialog.addEventListener('close',playback);
 window.addEventListener('resize',resize);
 ink.onwebglcontextlost=e=>{photo.onload=null;e.preventDefault();cancelAnimationFrame(frame);paint=null;document.body.classList.remove('loaded')};
 ink.onwebglcontextrestored=init;
