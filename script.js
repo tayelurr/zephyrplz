@@ -7,23 +7,138 @@ dialog.onclick = e => {
   if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
 };
 
-// The unmodified PNG sits above a soft, pointer-lit copy of its silhouette.
+// A stationary pointer produces a stationary convex lens. Sample the
+// original pixels directly, with one radial falloff and no time or rotation.
 const mark = $('h1');
-const halo = mark.querySelector('img').cloneNode();
-halo.alt = '';
+const artwork = mark.querySelector('img');
+const halo = document.createElement('canvas');
+halo.setAttribute('aria-hidden','true');
+halo.width = 800;
+halo.height = 307;
+const glow = halo.getContext('2d');
+function restGlow() {
+  glow.clearRect(0,0,800,307);
+  glow.drawImage(artwork,800*.06/1.12,307*.30/1.60,800/1.12,307/1.60);
+}
 halo.className = 'halo';
 mark.prepend(halo);
+const lens = document.createElement('canvas');
+lens.setAttribute('aria-hidden','true');
+lens.className = 'lens';
+mark.append(lens);
+let render, focusX, focusY, aimX, aimY, strength = 0, target = 0, pending, last;
+
+function setupLens() {
+  const gl = lens.getContext('webgl', {antialias:false, depth:false});
+  if (!gl || gl.getParameter(gl.MAX_TEXTURE_SIZE) < artwork.naturalWidth) return;
+  const program = gl.createProgram();
+  function attach(type, source) {
+    const shader = gl.createShader(type);
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw Error(gl.getShaderInfoLog(shader));
+    gl.attachShader(program, shader);
+    gl.deleteShader(shader);
+  }
+  attach(gl.VERTEX_SHADER, `
+    attribute vec2 position;
+    varying vec2 uv;
+    void main(){
+      uv = .5 + position * vec2(.56, -.8);
+      gl_Position = vec4(position, 0., 1.);
+    }`);
+  attach(gl.FRAGMENT_SHADER, `
+    precision highp float;
+    varying vec2 uv;
+    uniform sampler2D logo;
+    uniform vec3 focus;
+    void main(){
+      vec2 offset = uv - focus.xy;
+      vec2 d = offset * vec2(4500./1210., 1.);
+      float bulge = focus.z * exp(-5.5 * dot(d,d));
+      gl_FragColor = texture2D(logo, uv - offset * bulge);
+    }`);
+  gl.linkProgram(program);
+  if (!gl.getProgramParameter(program,gl.LINK_STATUS)) throw Error(gl.getProgramInfoLog(program));
+  gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+  const pos = gl.getAttribLocation(program,'position');
+  gl.enableVertexAttribArray(pos);
+  gl.vertexAttribPointer(pos,2,gl.FLOAT,false,0,0);
+  gl.bindTexture(gl.TEXTURE_2D,gl.createTexture());
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR);
+  gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL,true);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,artwork);
+  if (gl.getError() !== gl.NO_ERROR) return;
+  const focus = gl.getUniformLocation(program,'focus');
+  render = () => {
+    const scale = Math.min(devicePixelRatio,2);
+    const width = Math.round(lens.clientWidth*scale), height = Math.round(lens.clientHeight*scale);
+    if (lens.width !== width || lens.height !== height) {
+      lens.width = width; lens.height = height;
+      gl.viewport(0,0,width,height);
+    }
+    gl.uniform3f(focus,focusX,focusY,strength);
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    // The halo uses the same curved silhouette, at lower resolution.
+    glow.clearRect(0,0,800,307);
+    glow.drawImage(lens,0,0,800,307);
+  };
+  if (target) scheduleLens();
+}
+function scheduleLens() {
+  if (!pending && render) pending = requestAnimationFrame(drawLens);
+}
+function drawLens(now) {
+  pending = 0;
+  const step = 1 - Math.exp(-Math.min(40, now - last || 16) / 62);
+  last = now;
+  strength += (target - strength) * step;
+  focusX += (aimX - focusX) * step;
+  focusY += (aimY - focusY) * step;
+  if (!render || strength < .002 && !target) {
+    strength = 0;
+    restGlow();
+    mark.classList.remove('magnified');
+    return;
+  }
+  render();
+  mark.classList.add('magnified');
+  if (Math.abs(strength-target) + Math.abs(aimX-focusX) + Math.abs(aimY-focusY) > .0002) scheduleLens();
+}
+lens.onwebglcontextlost = e => {
+  e.preventDefault();
+  render = null;
+  restGlow();
+  mark.classList.remove('magnified');
+};
+lens.onwebglcontextrestored = setupLens;
 function light(e) {
   const bounds = mark.getBoundingClientRect();
-  halo.style.setProperty('--x', (e.clientX - bounds.left) / bounds.width * 100 + '%');
-  halo.style.setProperty('--y', (e.clientY - bounds.top) / bounds.height * 100 + '%');
+  aimX = (e.clientX - bounds.left) / bounds.width;
+  aimY = (e.clientY - bounds.top) / bounds.height;
+  if (!strength) { focusX = aimX; focusY = aimY }
+  halo.style.setProperty('--x', (aimX + .06) / 1.12 * 100 + '%');
+  halo.style.setProperty('--y', (aimY + .30) / 1.60 * 100 + '%');
   mark.classList.add('lit');
+  if (reduced.matches) return;
+  target = e.buttons ? .88 : .78;
+  scheduleLens();
 }
-function dim() { mark.classList.remove('lit') }
+function dim() {
+  mark.classList.remove('lit');
+  target = 0;
+  if (strength) scheduleLens();
+}
 mark.onpointerenter = mark.onpointermove = mark.onpointerdown = light;
 mark.onpointerleave = mark.onpointercancel = dim;
-mark.onpointerup = e => { if (e.pointerType !== 'mouse') dim() };
+mark.onpointerup = e => e.pointerType === 'mouse' ? light(e) : dim();
 window.addEventListener('blur', dim);
+window.addEventListener('resize', dim);
+artwork.decode().then(() => { restGlow(); if (!reduced.matches) setupLens() }).catch(() => console.warn('Using glow only'));
 
 // Original perspective, pale cyan squares and charcoal background.
 // The initial canvas was 300px wide when its focal length was calculated.
@@ -85,7 +200,7 @@ function playback() {
   }
 }
 motion.onclick = () => { paused = !paused; playback() };
-reduced.onchange = () => { paused = reduced.matches; playback() };
+reduced.onchange = () => { paused = reduced.matches; dim(); playback(); if (!paused && !render && artwork.naturalWidth) setupLens() };
 dialog.addEventListener('close', playback);
 document.addEventListener('visibilitychange', playback);
 window.addEventListener('resize', resize);

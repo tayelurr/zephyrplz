@@ -14,9 +14,9 @@ main {position:fixed; inset:0; display:grid; place-items:center; pointer-events:
 h1 {width:min(84vw,1400px,210vh); margin:0; position:relative; pointer-events:auto; touch-action:pinch-zoom}
 h1 img {display:block; position:relative; width:100%; height:auto; pointer-events:none}
 h1 .halo {
-  position:absolute; inset:0; opacity:0;
+  opacity:0;
   filter:brightness(1.55) blur(5px) drop-shadow(0 0 13px #e7f5ff) drop-shadow(0 0 30px #accfff99);
-  mask-image:radial-gradient(ellipse 31% 110% at var(--x,50%) var(--y,50%), black 8%, #0009 48%, #0003 100%);
+  mask-image:radial-gradient(ellipse 28% 69% at var(--x,50%) var(--y,50%), black 8%, #0009 48%, #0003 100%);
   transition:opacity .4s ease-out;
 }
 h1.lit .halo {opacity:.94; transition-duration:.16s}
@@ -46,3 +46,6 @@ small {display:block;font-size:12px;color:#ded8ec;margin-top:5px}
 @media(prefers-reduced-motion:reduce){button,a{transition:none}}
 @media(min-aspect-ratio: 17/10){h1{max-width:176vh}}
 @media(max-height:360px){#motion{top:0}}
+h1 canvas {position:absolute; left:-6%; top:-30%; width:112%; height:160%; pointer-events:none; opacity:0}
+h1.magnified .lens {opacity:1}
+h1.magnified img {opacity:0}
