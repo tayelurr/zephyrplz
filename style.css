@@ -9,6 +9,7 @@ h1 {width:min(84vw,1400px,210vh); margin:0; position:relative;}
 h1 img {display:block; position:relative; width:100%; height:auto; pointer-events:none}
 footer {position:fixed; inset:auto 0 max(4%,env(safe-area-inset-bottom)); display:flex; justify-content:center; color:#052c67}
 .social {display:flex; align-items:center}
+@media (hover:hover) {.social a:hover {color:#276bd3}}
 /* Compensate for the different shapes and padding inside the SVGs. */
 .social a[aria-label="YouTube"] svg {width:21px;height:19px}
 .social a[aria-label="SoundCloud"] svg {width:26px;height:21px}
